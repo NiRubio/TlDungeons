@@ -6,6 +6,12 @@ export interface RpgEnemy {
 	canvasShapeId?: string
 	canvasImageShapeId?: string
 	canvasGroupId?: string
+	canvasNameShapeId?: string
+	canvasAcImageShapeId?: string
+	canvasAcValueShapeId?: string
+	canvasHpTextShapeId?: string
+	canvasHpBarBackgroundShapeId?: string
+	canvasHpBarFillShapeId?: string
 	imageSrc?: string
 	name: string
 	hp: number
@@ -48,6 +54,7 @@ export interface RpgCampaignRecord {
 	lastRoll?: RpgRoll
 }
 
+/** Defines the document-scoped campaign record synchronized with every client in a room. */
 export const rpgCampaignRecordConfig: CustomRecordInfo = {
 	scope: 'document',
 	validator: T.object({
@@ -61,6 +68,12 @@ export const rpgCampaignRecordConfig: CustomRecordInfo = {
 				canvasShapeId: T.string.optional(),
 				canvasImageShapeId: T.string.optional(),
 				canvasGroupId: T.string.optional(),
+				canvasNameShapeId: T.string.optional(),
+				canvasAcImageShapeId: T.string.optional(),
+				canvasAcValueShapeId: T.string.optional(),
+				canvasHpTextShapeId: T.string.optional(),
+				canvasHpBarBackgroundShapeId: T.string.optional(),
+				canvasHpBarFillShapeId: T.string.optional(),
 				imageSrc: T.string.optional(),
 				name: T.string,
 				hp: T.number,
@@ -103,10 +116,15 @@ export const rpgCampaignRecordConfig: CustomRecordInfo = {
 	}),
 }
 
+/** Generates a short identifier for RPG entries that do not need a tldraw shape ID. */
 export function createId(prefix: string) {
 	return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+/**
+ * Rolls a supported dice expression and returns each result, the modifier, and the total.
+ * Supports d4, d6, d8, d12, d20, and d100, with up to 100 dice in each term.
+ */
 export function rollDiceExpression(expression: string) {
 	const normalized = expression.trim().replace(/\s+/g, '')
 	const dicePattern = /([+-]?)(\d*)d(\d+)/gi

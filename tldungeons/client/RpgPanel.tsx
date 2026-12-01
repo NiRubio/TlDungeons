@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Editor, TLRecord, TLStore } from 'tldraw'
-import { createShapeId, getAssetInfo, toRichText, uniqueId } from 'tldraw'
+import {
+	AssetRecordType,
+	createShapeId,
+	getAssetInfo,
+	getHashForString,
+	toRichText,
+	uniqueId,
+} from 'tldraw'
+import type { IndexKey, TLImageAsset } from 'tldraw'
 import {
 	createId,
 	RpgAction,
@@ -13,6 +21,8 @@ import {
 } from './rpgData'
 
 const CAMPAIGN_ID = 'rpg_campaign:campaign'
+const CA_IMAGE_SRC = '/images/CA.png'
+const CA_IMAGE_ASSET_ID = AssetRecordType.createId(getHashForString(CA_IMAGE_SRC))
 
 interface RpgPanelProps {
 	editor: Editor
@@ -23,6 +33,7 @@ interface RpgPanelProps {
 	) => void
 }
 
+/** Renders the room's synchronized RPG controls and keeps enemy tokens in sync with the board. */
 export function RpgPanel({
 	editor,
 	store,
@@ -51,6 +62,7 @@ export function RpgPanel({
 	campaignRef.current = campaign
 
 	useEffect(() => {
+		// Subscribe to the room campaign record and create its default record once per client.
 		const update = () => {
 			const record = store.get(CAMPAIGN_ID as never) as RpgCampaignRecord | undefined
 			setCampaign(record ?? null)
@@ -92,42 +104,213 @@ export function RpgPanel({
 		if (Date.now() - roll.timestamp <= 4200) setDiceResult(roll)
 	}, [campaign?.lastRoll])
 
+	// Repairs older enemy tokens and keeps each token's canvas overlays and campaign data aligned.
 	useEffect(() => {
 		if (!campaign) return
+		const caAsset = createCaShieldAsset()
+		if (!editor.getAsset(caAsset.id)) editor.createAssets([caAsset])
+
+		let nextEnemies = campaign.enemies
+		let migratedEnemies = false
+		const activeEnemyIds = new Set(campaign.enemies.map((enemy) => enemy.id))
+		for (const shape of editor.getCurrentPageShapes()) {
+			if (
+				shape.type === 'image' &&
+				shape.meta.rpgEnemyOverlay !== 'ac-icon' &&
+				typeof shape.meta.rpgEnemyId === 'string' &&
+				!activeEnemyIds.has(shape.meta.rpgEnemyId)
+			) {
+				editor.deleteShape(shape.id)
+			}
+		}
 		for (const enemy of campaign.enemies) {
 			if (!enemy.canvasShapeId) continue
+			for (const orphanedImage of editor.getCurrentPageShapes()) {
+				if (
+					orphanedImage.type === 'image' &&
+					orphanedImage.meta.rpgEnemyOverlay !== 'ac-icon' &&
+					orphanedImage.meta.rpgEnemyId === enemy.id &&
+					orphanedImage.id !== enemy.canvasImageShapeId
+				) {
+					editor.deleteShape(orphanedImage.id)
+				}
+			}
 			const shape = editor.getShape(enemy.canvasShapeId as never)
 			if (!shape || shape.type !== 'geo') continue
-			const text = formatEnemyToken(enemy)
+			const text = ''
 			const hasImage = Boolean(enemy.canvasImageShapeId)
 			const fill = hasImage ? 'none' : 'solid'
 			const color = hasImage ? 'white' : 'orange'
 			if (
-				shape.meta.rpgEnemyText === text &&
-				shape.props.fill === fill &&
-				shape.props.color === color
+				shape.meta.rpgEnemyText !== text ||
+				shape.props.fill !== fill ||
+				shape.props.color !== color
 			) {
+				editor.updateShape({
+					id: shape.id,
+					type: 'geo',
+					props: {
+						richText: toRichText(text),
+						fill,
+						color,
+						verticalAlign: hasImage ? 'end' : 'middle',
+					},
+					meta: { ...shape.meta, rpgEnemyId: enemy.id, rpgEnemyText: text },
+				})
+			}
+
+			const canvasImage = enemy.canvasImageShapeId
+				? editor.getShape(enemy.canvasImageShapeId as never)
+				: undefined
+			const tokenPageBounds = editor.getShapePageBounds(shape)
+			const imagePageBounds =
+				canvasImage?.type === 'image' ? editor.getShapePageBounds(canvasImage) : undefined
+			if (
+				canvasImage?.type === 'image' &&
+				tokenPageBounds &&
+				imagePageBounds &&
+				(Math.abs(tokenPageBounds.x - imagePageBounds.x) > 1 ||
+					Math.abs(tokenPageBounds.y - imagePageBounds.y) > 1 ||
+					Math.abs(tokenPageBounds.w - imagePageBounds.w) > 1 ||
+					Math.abs(tokenPageBounds.h - imagePageBounds.h) > 1)
+			) {
+				if (canvasImage.parentId !== editor.getCurrentPageId()) {
+					editor.reparentShapes([canvasImage.id], editor.getCurrentPageId())
+				}
+				editor.updateShape({
+					id: canvasImage.id,
+					type: 'image',
+					x: tokenPageBounds.x,
+					y: tokenPageBounds.y,
+					props: { w: tokenPageBounds.w, h: tokenPageBounds.h },
+				})
+				editor.sendBackward([canvasImage.id])
+
+				const previousGroup =
+					enemy.canvasGroupId &&
+					editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
+						? enemy.canvasGroupId
+						: undefined
+				const groupId = getEnemyCanvasImageAlignedGroupId(enemy)
+				const overlayShapeIds = Object.values(getEnemyCanvasOverlayIds(enemy)).filter(
+					(id): id is string => Boolean(id && editor.getShape(id as never))
+				)
+				const groupedIds = previousGroup
+					? [canvasImage.id, previousGroup]
+					: [shape.id, canvasImage.id, ...overlayShapeIds]
+				editor.groupShapes(groupedIds as never, { groupId, select: false })
+				editor.sendToBack([canvasImage.id])
+				editor.updateShape({
+					id: canvasImage.id,
+					type: 'image',
+					meta: { ...canvasImage.meta, rpgEnemyImageLayerVersion: 2 },
+				})
+				editor.updateShape({
+					id: groupId,
+					type: 'group',
+					meta: { rpgEnemyId: enemy.id },
+				})
+				nextEnemies = nextEnemies.map((item) =>
+					item.id === enemy.id ? { ...item, canvasGroupId: groupId } : item
+				)
+				migratedEnemies = true
+			}
+			const currentCanvasImage = enemy.canvasImageShapeId
+				? editor.getShape(enemy.canvasImageShapeId as never)
+				: undefined
+			if (
+				currentCanvasImage?.type === 'image' &&
+				currentCanvasImage.meta.rpgEnemyImageLayerVersion !== 2 &&
+				enemy.canvasGroupId &&
+				currentCanvasImage.parentId === enemy.canvasGroupId
+			) {
+				editor.sendToBack([currentCanvasImage.id])
+				editor.updateShape({
+					id: currentCanvasImage.id,
+					type: 'image',
+					meta: {
+						...currentCanvasImage.meta,
+						rpgEnemyImageLayerVersion: 2,
+					},
+				})
+			}
+
+			const overlayIds = getEnemyCanvasOverlayIds(enemy)
+			const hasOverlayIds = Object.values(overlayIds).every(Boolean)
+			const overlayShapes = Object.values(overlayIds).map((id) =>
+				id ? editor.getShape(id as never) : undefined
+			)
+			if (hasOverlayIds && overlayShapes.every((overlay) => overlay !== undefined)) {
+				const hpBackground = enemy.canvasHpBarBackgroundShapeId
+					? editor.getShape(enemy.canvasHpBarBackgroundShapeId as never)
+					: undefined
+				const hpFill = enemy.canvasHpBarFillShapeId
+					? editor.getShape(enemy.canvasHpBarFillShapeId as never)
+					: undefined
+				if (hpBackground?.type === 'geo' && hpFill?.type === 'geo') {
+					const groupId = replaceEnemyHpBarWithLines(
+						editor,
+						enemy,
+						shape,
+						hpBackground,
+						hpFill
+					)
+					nextEnemies = nextEnemies.map((item) =>
+						item.id === enemy.id ? { ...item, canvasGroupId: groupId } : item
+					)
+					migratedEnemies = true
+					continue
+				}
+				if (hpBackground?.type !== 'line' || hpFill?.type !== 'line') continue
+				syncEnemyCanvasOverlayShapes(editor, enemy)
 				continue
 			}
-			editor.updateShape({
-				id: shape.id,
-				type: 'geo',
-				props: {
-					richText: toRichText(text),
-					fill,
-					color,
-					verticalAlign: hasImage ? 'end' : 'middle',
-				},
-				meta: { ...shape.meta, rpgEnemyId: enemy.id, rpgEnemyText: text },
-			})
-		}
-	}, [campaign, editor])
 
+			for (const id of Object.values(overlayIds)) {
+				if (id && editor.getShape(id as never)) editor.deleteShape(id as never)
+			}
+			const createdOverlayIds = createEnemyCanvasOverlayShapes(editor, enemy, shape)
+			const previousGroup =
+				enemy.canvasGroupId && editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
+					? enemy.canvasGroupId
+					: undefined
+			const imageShape =
+				enemy.canvasImageShapeId && editor.getShape(enemy.canvasImageShapeId as never)
+					? enemy.canvasImageShapeId
+					: undefined
+			const groupId = getEnemyCanvasOverlayGroupId(enemy)
+			const groupedIds = previousGroup
+				? [previousGroup, ...Object.values(createdOverlayIds)]
+				: [shape.id, ...(imageShape ? [imageShape] : []), ...Object.values(createdOverlayIds)]
+			editor.groupShapes(groupedIds as never, { groupId, select: false })
+			if (imageShape) editor.sendToBack([createShapeId(imageShape)])
+			editor.updateShape({
+				id: groupId,
+				type: 'group',
+				meta: { rpgEnemyId: enemy.id },
+			})
+			nextEnemies = nextEnemies.map((item) =>
+				item.id === enemy.id
+					? { ...item, ...createdOverlayIds, canvasGroupId: groupId }
+					: item
+			)
+			migratedEnemies = true
+		}
+
+		if (migratedEnemies) {
+			const nextCampaign = { ...campaign, enemies: nextEnemies }
+			store.put([nextCampaign as unknown as TLRecord])
+			setCampaign(nextCampaign)
+		}
+	}, [campaign, editor, store])
+
+	/** Persists a complete campaign record to the room's synchronized document store. */
 	const save = (next: RpgCampaignRecord) => {
 		store.put([next as unknown as TLRecord])
 		setCampaign(next)
 	}
 
+	/** Prepends an event to the campaign log and limits the retained history to 100 entries. */
 	const addHistory = (campaignValue: RpgCampaignRecord, text: string) => {
 		const action: RpgAction = {
 			id: createId('action'),
@@ -137,6 +320,7 @@ export function RpgPanel({
 		return { ...campaignValue, history: [action, ...campaignValue.history].slice(0, 100) }
 	}
 
+	/** Rolls an expression, records its result, and publishes it for the on-board animation. */
 	const roll = (expression: string, label?: string) => {
 		if (!campaign) return
 		try {
@@ -161,12 +345,14 @@ export function RpgPanel({
 		}
 	}
 
+	/** Adds a named participant to the shared initiative order. */
 	const addParticipant = () => {
 		if (!campaign || !participant.trim()) return
 		save({ ...campaign, initiative: [...campaign.initiative, participant.trim()] })
 		setParticipant('')
 	}
 
+	/** Creates an enemy record and a grouped token with its CA and HP overlays on the canvas. */
 	const addEnemy = () => {
 		if (!campaign || !enemyName.trim()) return
 		const hp = Math.max(0, Number(enemyHp) || 0)
@@ -196,14 +382,36 @@ export function RpgPanel({
 				fill: 'solid',
 				verticalAlign: 'middle',
 				size: 'l',
-				richText: toRichText(formatEnemyToken(enemy)),
+				richText: toRichText(''),
 			},
-			meta: { rpgEnemyId: enemy.id, rpgEnemyText: formatEnemyToken(enemy) },
+			meta: { rpgEnemyId: enemy.id, rpgEnemyText: '' },
 		})
-		save({ ...campaign, enemies: [...campaign.enemies, enemy] })
+		const token = editor.getShape(canvasShapeId)
+		if (!token || token.type !== 'geo') {
+			setImageError('No se pudo crear la ficha del enemigo en la pizarra.')
+			return
+		}
+		const overlayIds = createEnemyCanvasOverlayShapes(editor, enemy, token)
+		const canvasGroupId = getEnemyCanvasGroupId(enemy)
+		editor.groupShapes([token.id, ...Object.values(overlayIds)], {
+			groupId: canvasGroupId,
+			select: false,
+		})
+		editor.updateShape({
+			id: canvasGroupId,
+			type: 'group',
+			meta: { rpgEnemyId: enemy.id },
+		})
+		const enemyWithCanvasOverlays = { ...enemy, ...overlayIds, canvasGroupId }
+		syncEnemyCanvasOverlayShapes(editor, enemyWithCanvasOverlays)
+		save({
+			...campaign,
+			enemies: [...campaign.enemies, enemyWithCanvasOverlays],
+		})
 		setEnemyName('')
 	}
 
+	/** Uploads an enemy portrait and binds its image shape to the enemy's board token. */
 	const setEnemyImage = async (enemy: RpgEnemy, file: File) => {
 		if (!file.type.startsWith('image/')) {
 			setImageError('El archivo debe ser una imagen.')
@@ -234,8 +442,11 @@ export function RpgPanel({
 				? editor.getCurrentPageShapes().find((shape) => shape.id === latestEnemy.canvasShapeId)
 				: null
 			const bounds = editor.getViewportPageBounds()
-			const blockWidth = token?.type === 'geo' ? token.props.w : 200
-			const blockHeight = token?.type === 'geo' ? token.props.h : 120
+			const tokenPageBounds = token ? editor.getShapePageBounds(token) : undefined
+			const blockWidth = tokenPageBounds?.w ?? (token?.type === 'geo' ? token.props.w : 200)
+			const blockHeight = tokenPageBounds?.h ?? (token?.type === 'geo' ? token.props.h : 120)
+			const imageX = tokenPageBounds?.x ?? (token ? token.x : bounds.center.x - blockWidth / 2)
+			const imageY = tokenPageBounds?.y ?? (token ? token.y : bounds.center.y - blockHeight / 2)
 			const crop = getImageCoverCrop(asset.props.w, asset.props.h, blockWidth, blockHeight)
 			const existingImage = latestEnemy.canvasImageShapeId
 				? editor.getCurrentPageShapes().find((shape) => shape.id === latestEnemy.canvasImageShapeId)
@@ -254,10 +465,13 @@ export function RpgPanel({
 				})
 			}
 			if (existingImage?.type === 'image') {
+				if (token && existingImage.parentId !== editor.getCurrentPageId()) {
+					editor.reparentShapes([existingImage.id], editor.getCurrentPageId())
+				}
 				editor.updateShape({
 					id: existingImage.id,
 					type: 'image',
-					...(token && !latestEnemy.canvasGroupId ? { x: token.x, y: token.y } : {}),
+					...(token ? { x: imageX, y: imageY } : {}),
 					props: {
 						assetId: asset.id,
 						w: blockWidth,
@@ -270,8 +484,8 @@ export function RpgPanel({
 				editor.createShape({
 					id: canvasImageShapeId,
 					type: 'image',
-					x: token ? token.x : bounds.center.x - blockWidth / 2,
-					y: token ? token.y : bounds.center.y - blockHeight / 2,
+					x: imageX,
+					y: imageY,
 					props: {
 						assetId: asset.id,
 						w: blockWidth,
@@ -282,13 +496,36 @@ export function RpgPanel({
 					meta: { rpgEnemyId: enemy.id },
 				})
 			}
-			if (token && !canvasGroupId) {
+			if (token) {
+				const previousGroup =
+					latestEnemy.canvasGroupId &&
+					editor.getShape(latestEnemy.canvasGroupId as never)?.type === 'group'
+						? latestEnemy.canvasGroupId
+						: undefined
 				canvasGroupId = createShapeId(uniqueId())
-				editor.sendBackward([canvasImageShapeId])
-				editor.groupShapes([token.id, canvasImageShapeId], {
+				editor.sendToBack([canvasImageShapeId])
+				const groupedIds = previousGroup
+					? [canvasImageShapeId, previousGroup]
+					: [
+							canvasImageShapeId,
+							token.id,
+							...Object.values(getEnemyCanvasOverlayIds(latestEnemy)).filter(
+								(id): id is string => Boolean(id)
+							),
+						]
+				editor.groupShapes(groupedIds as never, {
 					groupId: canvasGroupId,
 					select: false,
 				})
+				editor.sendToBack([canvasImageShapeId])
+				const imageShape = editor.getShape(canvasImageShapeId)
+				if (imageShape?.type === 'image') {
+					editor.updateShape({
+						id: imageShape.id,
+						type: 'image',
+						meta: { ...imageShape.meta, rpgEnemyImageLayerVersion: 2 },
+					})
+				}
 				editor.updateShape({
 					id: canvasGroupId,
 					type: 'group',
@@ -316,6 +553,7 @@ export function RpgPanel({
 	}
 
 	useEffect(() => {
+		// Limit image paste interception to selected enemy tokens and their grouped overlay shapes.
 		const getSelectedEnemy = () => {
 			const currentCampaign = campaignRef.current
 			if (!currentCampaign) return undefined
@@ -331,6 +569,7 @@ export function RpgPanel({
 				)
 			}, undefined)
 		}
+		/** Routes image clipboard data to the selected enemy instead of creating a loose shape. */
 		const handleRawPaste: NonNullable<Editor['options']['onClipboardPasteRaw']> = (info) => {
 			const enemy = getSelectedEnemy()
 			if (enemy && info.source === 'native-event') {
@@ -373,6 +612,7 @@ export function RpgPanel({
 		}
 	}, [editor, onClipboardPasteHandlerChange])
 
+	/** Applies a bounded HP change and records the damage or healing in campaign history. */
 	const changeEnemyHp = (id: string, amount: number) => {
 		if (!campaign) return
 		const enemy = campaign.enemies.find((item) => item.id === id)
@@ -392,6 +632,7 @@ export function RpgPanel({
 		)
 	}
 
+	/** Adds a reusable named dice expression to the shared macro list. */
 	const addMacro = () => {
 		if (!campaign || !macroName.trim()) return
 		const macro: RpgMacro = {
@@ -403,6 +644,7 @@ export function RpgPanel({
 		setMacroName('')
 	}
 
+	/** Places a translucent fog-of-war rectangle in the current viewport. */
 	const addFog = () => {
 		const bounds = editor.getViewportPageBounds()
 		editor.createShape({
@@ -596,19 +838,50 @@ export function RpgPanel({
 				<div className="EnemyList">
 					{campaign.enemies.map((enemy) => (
 						<div className="EnemyCard" key={enemy.id}>
-							{enemy.imageSrc && (
-								<img
-									className="EnemyPortrait"
-									src={new URL(enemy.imageSrc, window.location.origin).toString()}
-									alt={enemy.name}
-								/>
-							)}
+							<div className="EnemyVisual">
+								{enemy.imageSrc ? (
+									<img
+										className="EnemyPortrait"
+										src={new URL(enemy.imageSrc, window.location.origin).toString()}
+										alt={enemy.name}
+									/>
+								) : (
+									<div className="EnemyPortraitPlaceholder" aria-label={`Sin imagen de ${enemy.name}`} />
+								)}
+								<div className="EnemyAc" role="img" aria-label={`Clase de armadura ${enemy.ac}`}>
+									<img src={CA_IMAGE_SRC} alt="" />
+									<strong>{enemy.ac}</strong>
+								</div>
+								<div className="EnemyHpOverlay">
+									<span>{enemy.hp}/{enemy.maxHp} HP</span>
+									<div
+										className={`HpBar${
+											enemy.maxHp > 0 && enemy.hp / enemy.maxHp <= 0.25
+												? ' is-critical'
+												: enemy.maxHp > 0 && enemy.hp / enemy.maxHp <= 0.5
+													? ' is-warning'
+													: ''
+										}`}
+										role="progressbar"
+										aria-label={`Puntos de vida de ${enemy.name}`}
+										aria-valuemin={0}
+										aria-valuemax={enemy.maxHp}
+										aria-valuenow={Math.max(0, Math.min(enemy.maxHp, enemy.hp))}
+									>
+										<div
+											style={{
+												width: `${
+													enemy.maxHp > 0
+														? Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100))
+														: 0
+												}%`,
+											}}
+										/>
+									</div>
+								</div>
+							</div>
 							<div className="EnemyTitle">
 								<strong>{enemy.name}</strong>
-								<span>{enemy.hp}/{enemy.maxHp} HP · CA {enemy.ac}</span>
-							</div>
-							<div className="HpBar">
-								<div style={{ width: `${enemy.maxHp ? (enemy.hp / enemy.maxHp) * 100 : 0}%` }} />
 							</div>
 							<div
 								className="EnemyImagePasteTarget"
@@ -706,10 +979,387 @@ export function RpgPanel({
 	)
 }
 
-function formatEnemyToken(enemy: RpgEnemy) {
-	return `${enemy.name}\nHP ${enemy.hp}/${enemy.maxHp} · CA ${enemy.ac}`
+type EnemyCanvasOverlayIds = Pick<
+	RpgEnemy,
+	| 'canvasNameShapeId'
+	| 'canvasAcImageShapeId'
+	| 'canvasAcValueShapeId'
+	| 'canvasHpTextShapeId'
+	| 'canvasHpBarBackgroundShapeId'
+	| 'canvasHpBarFillShapeId'
+>
+type CreatedEnemyCanvasOverlayIds = {
+	[Key in keyof EnemyCanvasOverlayIds]-?: ReturnType<typeof createShapeId>
 }
 
+/** Returns the stored IDs of the enemy's name, CA, and HP overlay shapes. */
+function getEnemyCanvasOverlayIds(enemy: RpgEnemy): EnemyCanvasOverlayIds {
+	return {
+		canvasNameShapeId: enemy.canvasNameShapeId,
+		canvasAcImageShapeId: enemy.canvasAcImageShapeId,
+		canvasAcValueShapeId: enemy.canvasAcValueShapeId,
+		canvasHpTextShapeId: enemy.canvasHpTextShapeId,
+		canvasHpBarBackgroundShapeId: enemy.canvasHpBarBackgroundShapeId,
+		canvasHpBarFillShapeId: enemy.canvasHpBarFillShapeId,
+	}
+}
+
+/** Builds the static tldraw image asset used by CA badges on the canvas. */
+function createCaShieldAsset(): TLImageAsset {
+	return {
+		id: CA_IMAGE_ASSET_ID,
+		typeName: 'asset',
+		type: 'image',
+		props: {
+			name: 'CA.png',
+			src: CA_IMAGE_SRC,
+			w: 329,
+			h: 356,
+			mimeType: 'image/png',
+			isAnimated: false,
+		},
+		meta: {},
+	}
+}
+
+/** Creates the synchronized name, CA, and HP shapes that visually overlay an enemy token. */
+function createEnemyCanvasOverlayShapes(
+	editor: Editor,
+	enemy: RpgEnemy,
+	token: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>
+): CreatedEnemyCanvasOverlayIds {
+	const caAsset = createCaShieldAsset()
+	if (!editor.getAsset(caAsset.id)) editor.createAssets([caAsset])
+
+	const bounds = editor.getShapePageBounds(token)
+	const x = bounds?.x ?? token.x
+	const y = bounds?.y ?? token.y
+	const width = bounds?.w ?? token.props.w
+	const height = bounds?.h ?? token.props.h
+	const iconWidth = 28
+	const iconHeight = 30
+	const acTextWidth = iconWidth + 16
+	const barInset = 8
+	const barWidth = Math.max(1, width - barInset * 2)
+	const hpRatio = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
+	const meta = { rpgEnemyId: enemy.id }
+	const ids: CreatedEnemyCanvasOverlayIds = {
+		canvasNameShapeId: getEnemyCanvasOverlayId(enemy, 'name'),
+		canvasAcImageShapeId: getEnemyCanvasOverlayId(enemy, 'ac-image'),
+		canvasAcValueShapeId: getEnemyCanvasOverlayId(enemy, 'ac-value'),
+		canvasHpTextShapeId: getEnemyCanvasOverlayId(enemy, 'hp-text'),
+		canvasHpBarBackgroundShapeId: getEnemyCanvasOverlayId(enemy, 'hp-background'),
+		canvasHpBarFillShapeId: getEnemyCanvasOverlayId(enemy, 'hp-fill'),
+	}
+
+	editor.createShape({
+		id: ids.canvasNameShapeId,
+		type: 'text',
+		x,
+		y: y + height + 3,
+		meta: { ...meta, rpgEnemyOverlay: 'name', rpgEnemyValue: enemy.name },
+		props: {
+			color: 'black',
+			size: 's',
+			font: 'sans',
+			textAlign: 'middle',
+			w: width,
+			richText: toRichText(enemy.name),
+			autoSize: false,
+		},
+	})
+	editor.createShape({
+		id: ids.canvasAcImageShapeId,
+		type: 'image',
+		x: x + width - iconWidth - 6,
+		y: y + 5,
+		meta: { ...meta, rpgEnemyOverlay: 'ac-icon' },
+		props: {
+			assetId: caAsset.id,
+			w: iconWidth,
+			h: iconHeight,
+			altText: 'Clase de armadura',
+		},
+	})
+	editor.createShape({
+		id: ids.canvasAcValueShapeId,
+		type: 'text',
+		x: x + width - iconWidth - 6 - (acTextWidth - iconWidth) / 2,
+		y: y + 8,
+		meta: { ...meta, rpgEnemyOverlay: 'ac-value', rpgEnemyValue: String(enemy.ac) },
+		props: {
+			color: 'black',
+			size: 's',
+			font: 'sans',
+			textAlign: 'middle',
+			w: acTextWidth,
+			richText: toRichText(String(enemy.ac)),
+			autoSize: false,
+		},
+	})
+	editor.createShape({
+		id: ids.canvasHpTextShapeId,
+		type: 'text',
+		x: x + barInset,
+		y: y + height - 32,
+		meta: {
+			...meta,
+			rpgEnemyOverlay: 'hp-text',
+			rpgEnemyValue: `${enemy.hp}/${enemy.maxHp} HP`,
+		},
+		props: {
+			color: 'white',
+			size: 's',
+			font: 'sans',
+			textAlign: 'middle',
+			w: barWidth,
+			richText: toRichText(`${enemy.hp}/${enemy.maxHp} HP`),
+			autoSize: false,
+		},
+	})
+	createHpBarLine(
+		editor,
+		ids.canvasHpBarBackgroundShapeId,
+		x + barInset,
+		y + height - 6,
+		barWidth,
+		'grey',
+		{ ...meta, rpgEnemyOverlay: 'hp-bar-background' }
+	)
+	createHpBarLine(
+		editor,
+		ids.canvasHpBarFillShapeId,
+		x + barInset,
+		y + height - 6,
+		Math.max(0.1, barWidth * hpRatio),
+		getEnemyHpColor(hpRatio),
+		{
+			...meta,
+			rpgEnemyOverlay: 'hp-bar-fill',
+			rpgEnemyHpRatio: hpRatio,
+		},
+		hpRatio > 0 ? 1 : 0
+	)
+	return ids
+}
+
+/** Draws a solid line for one layer of the canvas HP bar. */
+function createHpBarLine(
+	editor: Editor,
+	id: ReturnType<typeof createShapeId>,
+	x: number,
+	y: number,
+	width: number,
+	color: 'grey' | 'green' | 'yellow' | 'red',
+	meta: Record<string, string | number | boolean>,
+	opacity = 1
+) {
+	editor.createShape({
+		id,
+		type: 'line',
+		x,
+		y,
+		opacity,
+		meta,
+		props: {
+			color,
+			dash: 'solid',
+			size: 'xl',
+			spline: 'line',
+			scale: 1,
+			points: {
+				a1: { id: 'a1', index: 'a1' as IndexKey, x: 0, y: 0 },
+				a2: { id: 'a2', index: 'a2' as IndexKey, x: width, y: 0 },
+			},
+		},
+	})
+}
+
+/** Replaces legacy rectangular HP-bar shapes with solid lines and regroups the enemy token. */
+function replaceEnemyHpBarWithLines(
+	editor: Editor,
+	enemy: RpgEnemy,
+	token: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>,
+	oldBackground: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>,
+	oldFill: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>
+) {
+	const bounds = editor.getShapePageBounds(oldBackground)
+	const x = bounds?.x ?? oldBackground.x
+	const y = bounds ? bounds.y + bounds.h / 2 : oldBackground.y + oldBackground.props.h / 2
+	const width = bounds?.w ?? oldBackground.props.w
+	const ratio = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
+	const meta = { rpgEnemyId: enemy.id }
+	const backgroundId = oldBackground.id
+	const fillId = oldFill.id
+
+	editor.deleteShape(backgroundId)
+	editor.deleteShape(fillId)
+	createHpBarLine(editor, backgroundId, x, y, width, 'grey', {
+		...meta,
+		rpgEnemyOverlay: 'hp-bar-background',
+	})
+	createHpBarLine(
+		editor,
+		fillId,
+		x,
+		y,
+		Math.max(0.1, width * ratio),
+		getEnemyHpColor(ratio),
+		{
+			...meta,
+			rpgEnemyOverlay: 'hp-bar-fill',
+			rpgEnemyHpRatio: ratio,
+		},
+		ratio > 0 ? 1 : 0
+	)
+
+	const previousGroup =
+		enemy.canvasGroupId && editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
+			? enemy.canvasGroupId
+			: undefined
+	const imageShape =
+		enemy.canvasImageShapeId && editor.getShape(enemy.canvasImageShapeId as never)
+			? enemy.canvasImageShapeId
+			: undefined
+	const otherOverlayIds = Object.values(getEnemyCanvasOverlayIds(enemy)).filter(
+		(id) => id && id !== enemy.canvasHpBarBackgroundShapeId && id !== enemy.canvasHpBarFillShapeId
+	)
+	const groupId = createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-hp-line`))
+	const groupedIds = previousGroup
+		? [previousGroup, backgroundId, fillId]
+		: [token.id, ...(imageShape ? [imageShape] : []), ...otherOverlayIds, backgroundId, fillId]
+	editor.groupShapes(groupedIds as never, { groupId, select: false })
+	editor.updateShape({ id: groupId, type: 'group', meta: { rpgEnemyId: enemy.id } })
+	syncEnemyCanvasOverlayShapes(editor, { ...enemy, canvasGroupId: groupId })
+	return groupId
+}
+
+/** Updates canvas overlay text and the HP bar after synchronized enemy data changes. */
+function syncEnemyCanvasOverlayShapes(editor: Editor, enemy: RpgEnemy) {
+	const name = enemy.canvasNameShapeId
+		? editor.getShape(enemy.canvasNameShapeId as never)
+		: undefined
+	if (name?.type === 'text' && name.meta.rpgEnemyValue !== enemy.name) {
+		editor.updateShape({
+			id: name.id,
+			type: 'text',
+			props: { richText: toRichText(enemy.name) },
+			meta: { ...name.meta, rpgEnemyValue: enemy.name },
+		})
+	}
+
+	const acValue = enemy.canvasAcValueShapeId
+		? editor.getShape(enemy.canvasAcValueShapeId as never)
+		: undefined
+	const acImage = enemy.canvasAcImageShapeId
+		? editor.getShape(enemy.canvasAcImageShapeId as never)
+		: undefined
+	if (acImage?.type === 'image' && acValue?.type === 'text') {
+		const textWidth = acImage.props.w + 16
+		const textX = acImage.x - (textWidth - acImage.props.w) / 2
+		const textY = acImage.y + (acImage.props.h - 24) / 2
+		if (
+			acValue.props.w !== textWidth ||
+			acValue.x !== textX ||
+			acValue.y !== textY
+		) {
+			editor.updateShape({
+				id: acValue.id,
+				type: 'text',
+				x: textX,
+				y: textY,
+				props: { w: textWidth },
+			})
+		}
+	}
+	if (acValue?.type === 'text' && acValue.meta.rpgEnemyValue !== String(enemy.ac)) {
+		editor.updateShape({
+			id: acValue.id,
+			type: 'text',
+			props: { richText: toRichText(String(enemy.ac)) },
+			meta: { ...acValue.meta, rpgEnemyValue: String(enemy.ac) },
+		})
+	}
+
+	const hpText = enemy.canvasHpTextShapeId
+		? editor.getShape(enemy.canvasHpTextShapeId as never)
+		: undefined
+	const hpLabel = `${enemy.hp}/${enemy.maxHp} HP`
+	if (hpText?.type === 'text' && hpText.meta.rpgEnemyValue !== hpLabel) {
+		editor.updateShape({
+			id: hpText.id,
+			type: 'text',
+			props: { richText: toRichText(hpLabel) },
+			meta: { ...hpText.meta, rpgEnemyValue: hpLabel },
+		})
+	}
+
+	const hpBackground = enemy.canvasHpBarBackgroundShapeId
+		? editor.getShape(enemy.canvasHpBarBackgroundShapeId as never)
+		: undefined
+	const hpFill = enemy.canvasHpBarFillShapeId
+		? editor.getShape(enemy.canvasHpBarFillShapeId as never)
+		: undefined
+	if (hpBackground?.type !== 'line' || hpFill?.type !== 'line') return
+	if (hpFill.meta.rpgEnemyHpBarFillOnTop !== true) {
+		editor.bringToFront([hpFill.id])
+		editor.updateShape({
+			id: hpFill.id,
+			type: 'line',
+			meta: { ...hpFill.meta, rpgEnemyHpBarFillOnTop: true },
+		})
+	}
+
+	const hpRatio =
+		enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
+	const fillWidth = Math.max(0.1, hpBackground.props.points.a2.x * hpRatio)
+	const fillColor = getEnemyHpColor(hpRatio)
+	const points = {
+		...hpFill.props.points,
+		a2: { ...hpFill.props.points.a2, x: fillWidth },
+	}
+	if (
+		hpFill.meta.rpgEnemyHpRatio !== hpRatio ||
+		hpFill.props.points.a2.x !== fillWidth ||
+		hpFill.props.color !== fillColor ||
+		hpFill.opacity !== (hpRatio > 0 ? 1 : 0)
+	) {
+		editor.updateShape({
+			id: hpFill.id,
+			type: 'line',
+			opacity: hpRatio > 0 ? 1 : 0,
+			props: { points, color: fillColor },
+			meta: { ...hpFill.meta, rpgEnemyHpRatio: hpRatio },
+		})
+	}
+}
+
+/** Selects the board HP-bar color based on the enemy's remaining HP ratio. */
+function getEnemyHpColor(ratio: number): 'green' | 'yellow' | 'red' {
+	return ratio <= 0.25 ? 'red' : ratio <= 0.5 ? 'yellow' : 'green'
+}
+
+/** Creates a stable tldraw ID for one of an enemy's overlay shapes. */
+function getEnemyCanvasOverlayId(enemy: RpgEnemy, overlay: string) {
+	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:${overlay}`))
+}
+
+/** Creates the stable group ID used when an enemy token is first created. */
+function getEnemyCanvasGroupId(enemy: RpgEnemy) {
+	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group`))
+}
+
+/** Returns the stable group ID used to repair an enemy whose image was misaligned. */
+function getEnemyCanvasImageAlignedGroupId(enemy: RpgEnemy) {
+	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-image-aligned`))
+}
+
+/** Returns a new schema-versioned group ID after missing enemy overlays are rebuilt. */
+function getEnemyCanvasOverlayGroupId(enemy: RpgEnemy) {
+	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-overlays-v2`))
+}
+
+/** Calculates a centered crop so a source image fills the enemy token without distortion. */
 function getImageCoverCrop(
 	imageWidth: number,
 	imageHeight: number,
@@ -739,6 +1389,7 @@ function getImageCoverCrop(
 	}
 }
 
+/** Renders a section with local expansion state or an expansion state controlled by its parent. */
 function CollapsibleSection({
 	title,
 	children,
@@ -752,6 +1403,7 @@ function CollapsibleSection({
 }) {
 	const [localExpanded, setLocalExpanded] = useState(true)
 	const expanded = controlledExpanded ?? localExpanded
+	/** Toggles locally when uncontrolled, or delegates the change to the owning panel. */
 	const toggle = () => {
 		if (onExpandedChange) onExpandedChange(!expanded)
 		else setLocalExpanded(!expanded)

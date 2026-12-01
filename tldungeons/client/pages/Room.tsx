@@ -11,6 +11,7 @@ import { rpgCampaignRecordConfig } from '../rpgData'
 const rpgRecords = { rpg_campaign: rpgCampaignRecordConfig }
 type ClipboardPasteHandler = NonNullable<TldrawEditor['options']['onClipboardPasteRaw']>
 
+/** Connects the shared drawing and RPG campaign to the room's multiplayer sync store. */
 export function Room() {
 	const { roomId } = useParams<{ roomId: string }>()
 
@@ -24,6 +25,7 @@ export function Room() {
 	})
 	const [editor, setEditor] = useState<Editor | null>(null)
 	const clipboardPasteHandler = useRef<ClipboardPasteHandler | null>(null)
+	/** Keeps the RPG paste handler behind tldraw's single raw-clipboard callback. */
 	const setClipboardPasteHandler = useCallback((handler: ClipboardPasteHandler | null) => {
 		clipboardPasteHandler.current = handler
 	}, [])

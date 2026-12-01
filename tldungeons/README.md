@@ -1,119 +1,112 @@
-# tldraw sync server
+# TlDungeons
 
-This is a production-ready backend for [tldraw sync](https://tldraw.dev/docs/sync).
+TlDungeons es una pizarra colaborativa basada en tldraw con un compañero de rol integrado. Cada sala comparte la pizarra y los datos de la partida en tiempo real para que el grupo pueda dibujar, gestionar enemigos y consultar las tiradas desde la misma URL.
 
-- Your client-side tldraw-based app can be served from anywhere you want.
-- This backend uses [Cloudflare Workers](https://developers.cloudflare.com/workers/), and will need
-  to be deployed to your own Cloudflare account.
-- Each whiteboard is synced via
-  [WebSockets](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API) to a [Cloudflare
-  Durable Object](https://developers.cloudflare.com/durable-objects/), which persists room state in
-  its built-in SQLite storage.
-- Uploaded images and videos are stored in a [Cloudflare
-  R2](https://developers.cloudflare.com/r2/) bucket.
-- Although unrelated to tldraw sync, this server also includes a component to fetch link previews
-  for URLs added to the canvas.
-  This is a minimal setup of the same system that powers multiplayer collaboration for hundreds of
-  thousands of rooms & users on www.tldraw.com. Because durable objects effectively create a mini
-  server instance for every single active room, we've never needed to worry about scale. Cloudflare
-  handles the tricky infrastructure work of ensuring there's only ever one instance of each room, and
-  making sure that every user gets connected to that instance. We've found that with this approach,
-  each room is able to handle about 50 simultaneous collaborators.
+## Funciones
 
-[![architecture](./arch.png)](https://www.tldraw.com/ro/Yb_QHJFP9syPZq1YrV3YR?v=-255,-148,2025,1265&p=page)
+- **Pizarra multijugador:** dibujo y cambios sincronizados en tiempo real.
+- **Panel RPG:** se puede ocultar por completo; sus secciones y el historial de tiradas se pueden contraer por separado.
+- **Dados y macros:** tiradas visibles en la pizarra durante unos segundos y registradas en un historial de tamaño limitado. Se admiten dados d4, d6, d8, d12, d20 y d100, por ejemplo `2d6+3` o `1d20-2`; se permiten hasta 100 dados por término.
+- **Iniciativa:** lista compartida de participantes y control del turno actual.
+- **Enemigos:** fichas con nombre, CA, HP actual/máximo e imagen. La CA y la barra de vida se muestran en el panel y en la ficha agrupada de la pizarra. Los cambios de HP actualizan ambas vistas.
+- **Imágenes de enemigos:** selecciona una ficha y pega una imagen del portapapeles, o usa el selector de archivo del enemigo. La imagen se recorta para cubrir la ficha y permanece agrupada con ella; el límite de carga del panel es 10 MB.
+- **Niebla de guerra:** permite añadir un rectángulo semitransparente a la pizarra.
 
-When a user opens a room, they connect via Workers to a durable object. Each durable object is like
-its own miniature server. There's only ever one for each room, and all the users of that room
-connect to it. When a user makes a change to the drawing, it's sent via a websocket connection to
-the durable object for that room. The durable object applies the change to its in-memory copy of the
-document, and broadcasts the change via websockets to all other connected clients. Room state is
-persisted automatically to the durable object's built-in SQLite storage, so it survives restarts
-and hibernation. When the last client leaves the room, the durable object will shut down.
+## Empezar
 
-Static assets like images and videos are too big to be synced via websockets and a durable object.
-Instead, they're uploaded to workers which store them in an R2 bucket. When they're downloaded,
-they're cached on cloudflare's edge network to reduce costs and make serving them faster.
+Se necesita Node.js compatible con las versiones instaladas en `package.json` para desarrollo. El backend autoalojado previsto para WireGuard todavía no está implementado; no se necesita una cuenta de Cloudflare para el objetivo de despliegue descrito aquí.
 
-## Development
+```bash
+npm install
+npm run dev
+```
 
-To install dependencies, run `npm install`. To start a local development server, run `npm run dev`. This will
-start a [`vite`](https://vitejs.dev/) dev server running both your application frontend, and the
-cloudflare workers backend via the [cloudflare vite
-plugin](https://developers.cloudflare.com/workers/vite-plugin/). The app & server should now be
-running at http://localhost:5137.
+Vite muestra la URL local al iniciar (normalmente `http://localhost:5173`). La ruta `/` redirige a una sala local guardada en el navegador. Para compartir una partida, comparte su URL `/<roomId>`; todos los participantes que abran la misma ruta se conectan a la misma sala.
 
-The backend worker is under [`worker`](./worker/), and is split across several files:
+Comandos disponibles:
 
-- **[`worker/worker.ts`](./worker/worker.ts):** the main entrypoint to the worker, defining each
-  route available.
-- **[`worker/TldrawDurableObject.ts`](./worker/TldrawDurableObject.ts):** the sync durable object.
-  An instance of this is created for every active room. This exposes a
-  [`TLSocketRoom`](https://tldraw.dev/reference/sync-core/TLSocketRoom) over websockets, and
-  persists room state to the durable object's built-in SQLite storage.
-- **[`worker/assetUploads.ts`](./worker/assetUploads.ts):** uploads, downloads, and caching for
-  static assets like images and videos.
-- **[`worker/bookmarkUnfurling.ts`](./worker/bookmarkUnfurling.ts):** extract URL metadata for bookmark shapes.
+```bash
+npm run build    # comprobación TypeScript y compilación de producción
+npm run preview  # sirve localmente la compilación
+```
 
-The frontend client is under [`client`](./client):
+## Arquitectura y sincronización
 
-- **[`client/App.tsx`](./client/App.tsx):** the main client `<App />` component. This connects our
-  sync backend to the `<Tldraw />` component, wiring in assets and bookmark previews.
-- **[`client/multiplayerAssetStore.tsx`](./client/multiplayerAssetStore.tsx):** how does the client
-  upload and retrieve assets like images & videos from the worker?
-- **[`client/getBookmarkPreview.tsx`](./client/getBookmarkPreview.tsx):** how does the client fetch
-  bookmark previews from the worker?
+- `client/main.tsx` configura las rutas: `/` y `/:roomId`.
+- `client/pages/Room.tsx` conecta tldraw con el servicio de sincronización, registra el tipo de dato RPG y conecta el pegado de imágenes con el panel.
+- `client/RpgPanel.tsx` implementa los controles RPG, la creación y sincronización de fichas de enemigo y las capas de CA/HP de la pizarra.
+- `client/rpgData.ts` define y valida los datos compartidos de campaña, enemigos, macros, iniciativa e historial.
+- `client/multiplayerAssetStore.tsx` conecta la carga de assets de tldraw con el Worker.
+- `worker/worker.ts` expone las rutas HTTP; `worker/TldrawDurableObject.ts` mantiene las salas; `worker/assetUploads.ts` gestiona las cargas y descargas.
 
-  ## Custom shapes
+Cada sala se identifica por `roomId`. En el backend actual, el Worker dirige la conexión WebSocket a un Durable Object de Cloudflare; este guarda el documento compartido en su almacenamiento SQLite y distribuye los cambios a los participantes. La campaña RPG se registra como un custom record de ámbito documento dentro del mismo store sincronizado, de modo que no tiene un almacenamiento separado de la pizarra. Para el despliegue WireGuard habrá que sustituir las partes específicas de Cloudflare, como se detalla más abajo.
 
-To add support for custom shapes, see the [tldraw sync custom shapes docs](https://tldraw.dev/docs/sync#Custom-shapes--bindings).
+Los enemigos se guardan en la campaña con los IDs de las shapes que componen su ficha. Nombre, imagen, CA, etiqueta de HP y barra de vida son shapes de tldraw agrupadas; la vida actual se obtiene de un único dato compartido del enemigo y se refleja en ambos lados. Al cargar la sala, el panel repara las capas antiguas que falten o tengan que migrarse.
 
-## Adding cloudflare to your own repo
+El nombre del jugador se guarda en `localStorage` del navegador. La campaña, las tiradas y el contenido de la pizarra se sincronizan entre los participantes de la sala.
 
-If you already have an app using tldraw and want to use the system in this repo, you can copy and
-paste the relevant parts to your own app.
+## Multijugador y acceso online
 
-To add the server to your own app, copy the contents of the [`worker`](./worker/) folder and
-[`./wrangler.toml`](./wrangler.toml) into your app. Add the dependencies from
-[`package.json`](./package.json). You can run the worker using `wrangler dev` in the same folder as
-`./wrangler.toml`.
+### Cómo se conectan las personas
 
-To point your existing client at the server defined in this repo, copy
-[`client/multiplayerAssetStore.tsx`](./client/multiplayerAssetStore.tsx) and
-[`client/getBookmarkPreview.tsx`](./client/getBookmarkPreview.tsx) into your app. Then, adapt the
-code from [`client/App.tsx`](./client/App.tsx) to your own app. Adapt the `/api/` URLs used in each
-of these files to point at your new `wrangler dev` server.
+Cada sala vive en una URL `/<roomId>`. La página incluye el botón **Copy link**, que copia la URL actual para compartirla manualmente por chat, correo o cualquier otro medio. No hace falta descargar la aplicación: si el anfitrión sirve la web en una máquina accesible por la VPN, los participantes conectados a esa VPN abren el enlace en un navegador.
 
-## Deployment
+Al entrar en la misma URL, el cliente de [client/pages/Room.tsx](./client/pages/Room.tsx) conecta el documento mediante WebSocket a `/api/connect/:roomId`. En la implementación actual, el Worker usa el identificador de sala para dirigir esa conexión a un Durable Object de Cloudflare. Para el objetivo WireGuard habrá que sustituir ese backend por un servidor autoalojado que gestione las conexiones y persista cada sala. Se comparte la pizarra y el registro RPG de campaña; el nombre del jugador y otros estados de presentación locales no se comparten.
 
-To deploy this example, you'll need to create a cloudflare account and create an R2 bucket to store
-uploaded images and videos. Update `bucket_name = 'tldraw-content'` in
-[`wrangler.toml`](./wrangler.toml) with the name of your new bucket.
+### Desarrollo local frente a uso por VPN
 
-To actually deploy the app, first create a production build using `npm run build`. Then, run `npx
-wrangler deploy`. This will deploy the backend worker along with the frontend app to cloudflare.
-This should give you a workers.dev URL, but you can also [configure a custom
-domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+- **Desarrollo (`npm run dev`):** el frontend y el backend de desarrollo se ejecutan en el ordenador anfitrión. `localhost` solo es accesible desde ese ordenador; el script Vite usa `--host`, así que en principio otros dispositivos de la LAN o VPN pueden probarlo mediante la IP del anfitrión si el firewall lo permite. Todos deben abrir esa misma dirección y el mismo `roomId`. Es un modo de desarrollo, no el despliegue estable previsto.
+- **Uso previsto (WireGuard):** una máquina anfitriona dentro de la VPN servirá el frontend y el backend autoalojado. Cada participante se conecta a WireGuard y abre una dirección privada de esa máquina. No hace falta publicar la aplicación en Internet ni desplegarla en Cloudflare.
+- **Invitaciones:** actualmente se comparte el enlace manualmente con **Copy link**. No hay cuentas, envío de invitaciones, sala de espera ni gestión de miembros.
 
-## License
+### Acceso y privacidad actuales
 
-This project is provided under the MIT license found [here](https://github.com/tldraw/tldraw-sync-cloudflare/blob/main/LICENSE.md). The tldraw SDK is provided under the [tldraw license](https://github.com/tldraw/tldraw/blob/main/LICENSE.md).
+El `roomId` identifica la sala, pero no es un permiso ni un inicio de sesión. El endpoint de conexión actual no comprueba una lista de invitados o una identidad autenticada. WireGuard restringe la conectividad a los pares autorizados en la VPN, pero no crea permisos dentro de la aplicación: cualquier par que pueda alcanzar el servidor y conozca la URL podría conectarse y editar la pizarra. Hay que configurar firewall y reglas de WireGuard para limitar el acceso al anfitrión; si se necesitan permisos por persona o por sala, también habrá que añadir autenticación/autorización a la aplicación.
 
-## Trademarks
+### Objetivo: servidor privado accesible por WireGuard
 
-Copyright (c) 2024-present tldraw Inc. The tldraw name and logo are trademarks of tldraw. Please see our [trademark guidelines](https://github.com/tldraw/tldraw/blob/main/TRADEMARKS.md) for info on acceptable usage.
+WireGuard proporciona una red privada entre los dispositivos, pero no ejecuta la aplicación ni sincroniza la partida por sí mismo. El objetivo es tener un único ordenador o servidor anfitrión, siempre encendido y accesible por su IP o DNS privado de WireGuard, que ejecute el frontend, el servicio de sincronización y el almacenamiento de imágenes.
 
-## Distributions
+**Esta topología todavía no está implementada en el proyecto.** El backend actual depende de APIs de Cloudflare Workers, Durable Objects y R2. La configuración de [wrangler.toml](./wrangler.toml) y el plugin de Cloudflare para Vite forman parte de la plantilla heredada; no deben interpretarse como el despliegue de producción previsto.
 
-You can find tldraw on npm [here](https://www.npmjs.com/package/@tldraw/tldraw?activeTab=versions).
+Para llegar al objetivo habrá que:
 
-## Contribution
+1. **Autoalojar el frontend y la sincronización.** Servir el frontend compilado desde el anfitrión y sustituir el Durable Object por un servidor WebSocket compatible con el protocolo de sincronización de tldraw, que gestione las salas por `roomId`.
+2. **Añadir persistencia local del servidor.** Guardar cada documento/sala en almacenamiento persistente —por ejemplo, SQLite— para que sobreviva a reinicios. No basta con mantener el estado solo en memoria.
+3. **Reemplazar las cargas R2.** El endpoint `/api/uploads/:uploadId` debe guardar y servir imágenes desde disco persistente o un almacén compatible autoalojado, como MinIO, con límites, nombres seguros y copias de seguridad.
+4. **Mantener una misma dirección de origen.** El navegador usa el origen de la página para conectarse al WebSocket y rutas `/api/...` para cargas y vistas previas. Una configuración de proxy inverso puede servir el frontend y dirigir esas rutas al backend.
+5. **Configurar la VPN y el servidor.** Dar al anfitrión una dirección estable o DNS privado de WireGuard, limitar con firewall los puertos de la aplicación a la VPN y mantener el servicio activo. Es recomendable servir HTTPS/WSS con un certificado confiable; algunas funciones del navegador, incluido el acceso al portapapeles, requieren un contexto seguro.
+6. **Probar desde varios pares de la VPN.** Verificar sala compartida, edición simultánea, reconexión, persistencia tras reiniciar el servidor y cargas/lecturas de imágenes.
 
-Found a bug? Please [submit an issue](https://github.com/tldraw/tldraw/issues/new).
+Una vez montado, el anfitrión comparte una URL privada, por ejemplo `https://tldungeons.<dns-privado>/<roomId>`. Solo será accesible para dispositivos conectados a la VPN y autorizados por su configuración de red. El almacenamiento, las copias de seguridad y el tiempo de actividad dependerán del anfitrión.
 
-## Community
+## Imágenes y otros assets
 
-Have questions, comments or feedback? [Join our discord](https://discord.tldraw.com/?utm_source=github&utm_medium=readme&utm_campaign=sociallink). For the latest news and release notes, visit [tldraw.dev](https://tldraw.dev).
+Hay dos ubicaciones diferentes:
 
-## Contact
+1. **Assets estáticos de la interfaz:** guárdalos en `public/images/`. Vite los sirve desde `/images/<nombre>`. Por ejemplo, el icono de CA es `public/images/CA.png` y se usa desde `/images/CA.png`. Consulta [public/images/README.md](./public/images/README.md).
+2. **Imágenes subidas por los participantes:** `editor.uploadAsset` las envía a `/api/uploads/:uploadId`. En la implementación actual, el Worker las almacena en R2; en el servidor WireGuard previsto, ese endpoint deberá guardar en el almacenamiento autoalojado. El documento sincroniza la referencia al asset, no los bytes de la imagen.
 
-Find us on Twitter/X at [@tldraw](https://twitter.com/tldraw).
+Para pegar una imagen en una ficha, primero selecciona la ficha del enemigo (o una de sus capas agrupadas) en la pizarra y pega. Si no hay una ficha seleccionada, el pegado normal de tldraw continúa sin cambios.
+
+## Desarrollo y backend actual
+
+El plugin de Cloudflare para Vite permite ejecutar y probar localmente el frontend y el Worker actual. El Worker de producción usa Cloudflare Workers, Durable Objects y R2; `wrangler.toml` todavía describe esa infraestructura de plantilla. **No se planea usar Cloudflare como despliegue final.** El backend autoalojado para WireGuard aún debe implementarse; hasta entonces, el modo `npm run dev` sirve para desarrollo y pruebas.
+
+## Aplicación de escritorio
+
+**La aplicación todavía no tiene una versión de escritorio.** El repositorio no incluye Electron, Tauri ni scripts para generar instaladores. Convertirla es viable, pero empaquetar la interfaz no sustituye al backend multijugador: los clientes de escritorio tendrían que conectarse al servidor autoalojado dentro de la VPN.
+
+Opciones posibles:
+
+- **Tauri:** empaquetado normalmente más ligero; usa el WebView del sistema y requiere preparar Rust y las herramientas nativas de cada plataforma.
+- **Electron:** integración directa con el ecosistema web y Chromium incluido; suele generar aplicaciones más grandes, pero puede ser más sencillo si se necesitan APIs de escritorio o integraciones Node.
+- **PWA instalable:** es el paso más sencillo para ofrecer una experiencia tipo aplicación desde el navegador, pero no genera por sí mismo los instaladores nativos tradicionales. Instalarla tampoco añade modo offline ni sincronización offline.
+
+Para este proyecto, primero conviene implementar y probar el backend autoalojado por WireGuard. Después, una versión Tauri o Electron podría empaquetar el frontend y conectarse al servidor privado. **Hay un ajuste técnico importante antes de empaquetar:** ahora mismo las direcciones del WebSocket en `client/pages/Room.tsx`, las cargas en `client/multiplayerAssetStore.tsx` y las vistas previas en `client/getBookmarkPreview.tsx` usan `window.location.origin` o rutas relativas `/api/...`. Eso funciona cuando el frontend y el backend comparten origen; un frontend empaquetado necesitaría una URL configurable del servidor VPN y usarla de forma coherente para WebSocket, cargas y vistas previas. También habría que probar el acceso al portapapeles y a los assets estáticos en cada WebView objetivo.
+
+Una versión de escritorio conectada al anfitrión seguiría necesitando que el usuario esté conectado a WireGuard y que el servidor esté activo; compartiría las mismas salas que la versión web. El paquete de escritorio no crearía el servidor ni haría de anfitrión automáticamente. Antes de distribuir instaladores también quedarían por hacer los iconos, la configuración de compilación por plataforma, firma de código, actualizaciones y pruebas en Windows/macOS/Linux.
+
+## Licencia y atribución
+
+Este proyecto parte de la plantilla de sincronización de tldraw. La plantilla se distribuye bajo la licencia MIT indicada en [LICENSE.md](./LICENSE.md), y el SDK de tldraw está sujeto a su [licencia propia](https://github.com/tldraw/tldraw/blob/main/LICENSE.md). El nombre y el logotipo de tldraw son marcas de tldraw Inc.; consulta sus [directrices de marcas](https://github.com/tldraw/tldraw/blob/main/TRADEMARKS.md).
