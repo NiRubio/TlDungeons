@@ -1,19 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import type { Editor, TLEventInfo, TLRecord, TLStore } from 'tldraw'
 import {
-	AssetRecordType,
 	createShapeId,
 	getAssetInfo,
-	getHashForString,
 	toRichText,
 	uniqueId,
 } from 'tldraw'
-import type { IndexKey, TLImageAsset } from 'tldraw'
 import {
 	createId,
 	getFavoriteMacros,
-	isRpgMacroType,
 	RpgAction,
 	RpgAbility,
 	RpgCampaignRecord,
@@ -23,187 +18,38 @@ import {
 	RpgMacro,
 	RPG_CAMPAIGN_ID as CAMPAIGN_ID,
 	RPG_ABILITIES,
-	RPG_MACRO_TYPES,
 	RpgMacroType,
 	RpgRoll,
 	RpgSpellSaveSuccess,
-	isRpgSpellSaveSuccess,
 	rollCampaignExpression,
 } from './rpgData'
-
-const CA_IMAGE_SRC = '/images/CA.png'
-const CA_IMAGE_ASSET_ID = AssetRecordType.createId(getHashForString(CA_IMAGE_SRC))
-
-function getSidesFromExpression(expression: string, diceCount: number): number[] {
-	const sidesList: number[] = []
-	const pattern = /([+-]?)(\d*)d(\d+)/gi
-	const normalized = expression.replace(/\s+/g, '')
-	let match: RegExpExecArray | null
-
-	while ((match = pattern.exec(normalized)) !== null && sidesList.length < diceCount) {
-		const count = Number(match[2] || '1')
-		const sides = Number(match[3])
-		if (!Number.isInteger(count) || count < 1) continue
-		const diceToAdd = Math.min(count, diceCount - sidesList.length)
-		for (let i = 0; i < diceToAdd; i++) {
-			sidesList.push(sides)
-		}
-	}
-
-	return sidesList
-}
-
-function getAbilityModifier(score: number): number {
-	return Math.floor((score - 10) / 2)
-}
-
-function formatModifier(modifier: number): string {
-	return `${modifier >= 0 ? '+' : ''}${modifier}`
-}
-
-type RpgCombatTargetType = 'enemy' | 'character'
-
-function getCombatTarget(
-	campaign: RpgCampaignRecord,
-	type: RpgCombatTargetType,
-	id: string
-): RpgEnemy | RpgCharacter | undefined {
-	return type === 'enemy'
-		? campaign.enemies.find((enemy) => enemy.id === id)
-		: campaign.characters?.find((character) => character.id === id)
-}
-
-function getSavingThrowBonus(target: RpgEnemy | RpgCharacter, ability: RpgAbility): number {
-	return (
-		target.savingThrows?.[ability] ??
-		getAbilityModifier(target.abilityScores?.[ability] ?? 10)
-	)
-}
-
-function updateTargetHitPoints(
-	campaign: RpgCampaignRecord,
-	type: RpgCombatTargetType,
-	id: string,
-	damage: number
-): { campaign: RpgCampaignRecord; hp: number; maxHp: number } | null {
-	if (type === 'enemy') {
-		const target = campaign.enemies.find((enemy) => enemy.id === id)
-		if (!target) return null
-		const hp = Math.max(0, Math.min(target.maxHp, target.hp - damage))
-		return {
-			campaign: {
-				...campaign,
-				enemies: campaign.enemies.map((enemy) =>
-					enemy.id === id ? { ...enemy, hp } : enemy
-				),
-			},
-			hp,
-			maxHp: target.maxHp,
-		}
-	}
-
-	const target = campaign.characters?.find((character) => character.id === id)
-	if (!target) return null
-	const hp = Math.max(0, Math.min(target.maxHp, target.hp - damage))
-	return {
-		campaign: {
-			...campaign,
-			characters: campaign.characters?.map((character) =>
-				character.id === id ? { ...character, hp } : character
-			),
-		},
-		hp,
-		maxHp: target.maxHp,
-	}
-}
-
-function addTargetCondition(
-	campaign: RpgCampaignRecord,
-	type: RpgCombatTargetType,
-	id: string,
-	condition: Omit<RpgCondition, 'id'>,
-	conditionId = createId('condition')
-): RpgCampaignRecord {
-	const effect: RpgCondition = { id: conditionId, ...condition }
-	if (type === 'enemy') {
-		return {
-			...campaign,
-			enemies: campaign.enemies.map((enemy) =>
-				enemy.id === id ? { ...enemy, effects: [...(enemy.effects ?? []), effect] } : enemy
-			),
-		}
-	}
-	return {
-		...campaign,
-		characters: campaign.characters?.map((character) =>
-			character.id === id
-				? { ...character, effects: [...(character.effects ?? []), effect] }
-				: character
-		),
-	}
-}
-
-function removeTargetCondition(
-	campaign: RpgCampaignRecord,
-	type: RpgCombatTargetType,
-	id: string,
-	conditionId: string
-): RpgCampaignRecord {
-	if (type === 'enemy') {
-		return {
-			...campaign,
-			enemies: campaign.enemies.map((enemy) =>
-				enemy.id === id
-					? { ...enemy, effects: (enemy.effects ?? []).filter((effect) => effect.id !== conditionId) }
-					: enemy
-			),
-		}
-	}
-	return {
-		...campaign,
-		characters: campaign.characters?.map((character) =>
-			character.id === id
-				? {
-						...character,
-						effects: (character.effects ?? []).filter((effect) => effect.id !== conditionId),
-					}
-				: character
-		),
-	}
-}
-
-function replaceLatestHistoryText(campaign: RpgCampaignRecord, text: string): RpgCampaignRecord {
-	if (!campaign.history.length) return campaign
-	return {
-		...campaign,
-		history: [{ ...campaign.history[0], text }, ...campaign.history.slice(1)],
-	}
-}
-
-function addCombatFeedback(
-	campaign: RpgCampaignRecord,
-	type: NonNullable<RpgRoll['combatFeedback']>['type'],
-	target: string
-): RpgCampaignRecord {
-	if (!campaign.lastRoll) return campaign
-	return {
-		...campaign,
-		lastRoll: { ...campaign.lastRoll, combatFeedback: { type, target } },
-	}
-}
-
-function isNaturalRoll(roll: RpgRoll, value: number): boolean {
-	return roll.dice.some(
-		(die) => typeof die !== 'number' && die.sides === 20 && die.value === value
-	)
-}
-
-function doubleDamageDice(expression: string): string {
-	return expression.replace(/([+-]?)(\d*)d(\d+)/gi, (_term, sign, count, sides) => {
-		const doubledCount = Number(count || '1') * 2
-		return `${sign}${doubledCount}d${sides}`
-	})
-}
+import { CollapsibleSection } from './CollapsibleSection'
+import { RpgCharacterSection } from './RpgCharacterSection'
+import { RpgEnemySection } from './RpgEnemySection'
+import { RpgMacroSection } from './RpgMacroSection'
+import type { RpgMacroEditorState } from './RpgMacroSection'
+import { RpgPanelOverlays } from './RpgPanelOverlays'
+import {
+	addCombatFeedback,
+	addTargetCondition,
+	doubleDamageDice,
+	formatModifier,
+	getCombatTarget,
+	getSavingThrowBonus,
+	isNaturalRoll,
+	removeTargetCondition,
+	replaceLatestHistoryText,
+	RpgCombatTargetType,
+	updateTargetHitPoints,
+} from './rpgCombat'
+import {
+	createEnemyCanvasOverlayShapes,
+	getEnemyCanvasGroupId,
+	getEnemyCanvasOverlayIds,
+	getImageCoverCrop,
+	syncEnemyCanvasOverlayShapes,
+} from './rpgEnemyCanvas'
+import { useRpgCanvasSync } from './useRpgCanvasSync'
 
 interface RpgPanelProps {
 	editor: Editor
@@ -277,6 +123,8 @@ export function RpgPanel({
 	const campaignRef = useRef(campaign)
 	campaignRef.current = campaign
 
+	useRpgCanvasSync({ editor, store, campaign, campaignRef, setCampaign })
+
 	useEffect(() => {
 		// Subscribe to the room campaign record and create its default record once per client.
 		const update = () => {
@@ -320,242 +168,6 @@ export function RpgPanel({
 		lastShownRoll.current = roll.id
 		if (Date.now() - roll.timestamp <= 4200) setDiceResult(roll)
 	}, [campaign?.lastRoll])
-
-	// Repairs older enemy tokens and keeps each token's canvas overlays and campaign data aligned.
-	useEffect(() => {
-		if (!campaign) return
-		const caAsset = createCaShieldAsset()
-		if (!editor.getAsset(caAsset.id)) editor.createAssets([caAsset])
-
-		let nextEnemies = campaign.enemies
-		let migratedEnemies = false
-		const activeEnemyIds = new Set(campaign.enemies.map((enemy) => enemy.id))
-		for (const shape of editor.getCurrentPageShapes()) {
-			if (
-				shape.type === 'image' &&
-				shape.meta.rpgEnemyOverlay !== 'ac-icon' &&
-				typeof shape.meta.rpgEnemyId === 'string' &&
-				!activeEnemyIds.has(shape.meta.rpgEnemyId)
-			) {
-				editor.deleteShape(shape.id)
-			}
-		}
-		for (const enemy of campaign.enemies) {
-			if (!enemy.canvasShapeId) continue
-			for (const orphanedImage of editor.getCurrentPageShapes()) {
-				if (
-					orphanedImage.type === 'image' &&
-					orphanedImage.meta.rpgEnemyOverlay !== 'ac-icon' &&
-					orphanedImage.meta.rpgEnemyId === enemy.id &&
-					orphanedImage.id !== enemy.canvasImageShapeId
-				) {
-					editor.deleteShape(orphanedImage.id)
-				}
-			}
-			const shape = editor.getShape(enemy.canvasShapeId as never)
-			if (!shape || shape.type !== 'geo') continue
-			const text = ''
-			const hasImage = Boolean(enemy.canvasImageShapeId)
-			const fill = hasImage ? 'none' : 'solid'
-			const color = hasImage ? 'white' : 'orange'
-			if (
-				shape.meta.rpgEnemyText !== text ||
-				shape.props.fill !== fill ||
-				shape.props.color !== color
-			) {
-				editor.updateShape({
-					id: shape.id,
-					type: 'geo',
-					props: {
-						richText: toRichText(text),
-						fill,
-						color,
-						verticalAlign: hasImage ? 'end' : 'middle',
-					},
-					meta: { ...shape.meta, rpgEnemyId: enemy.id, rpgEnemyText: text },
-				})
-			}
-
-			const canvasImage = enemy.canvasImageShapeId
-				? editor.getShape(enemy.canvasImageShapeId as never)
-				: undefined
-			const tokenPageBounds = editor.getShapePageBounds(shape)
-			const imagePageBounds =
-				canvasImage?.type === 'image' ? editor.getShapePageBounds(canvasImage) : undefined
-			if (
-				canvasImage?.type === 'image' &&
-				tokenPageBounds &&
-				imagePageBounds &&
-				(Math.abs(tokenPageBounds.x - imagePageBounds.x) > 1 ||
-					Math.abs(tokenPageBounds.y - imagePageBounds.y) > 1 ||
-					Math.abs(tokenPageBounds.w - imagePageBounds.w) > 1 ||
-					Math.abs(tokenPageBounds.h - imagePageBounds.h) > 1)
-			) {
-				if (canvasImage.parentId !== editor.getCurrentPageId()) {
-					editor.reparentShapes([canvasImage.id], editor.getCurrentPageId())
-				}
-				editor.updateShape({
-					id: canvasImage.id,
-					type: 'image',
-					x: tokenPageBounds.x,
-					y: tokenPageBounds.y,
-					props: { w: tokenPageBounds.w, h: tokenPageBounds.h },
-				})
-				editor.sendBackward([canvasImage.id])
-
-				const previousGroup =
-					enemy.canvasGroupId &&
-					editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
-						? enemy.canvasGroupId
-						: undefined
-				const groupId = getEnemyCanvasImageAlignedGroupId(enemy)
-				const overlayShapeIds = Object.values(getEnemyCanvasOverlayIds(enemy)).filter(
-					(id): id is string => Boolean(id && editor.getShape(id as never))
-				)
-				const groupedIds = previousGroup
-					? [canvasImage.id, previousGroup]
-					: [shape.id, canvasImage.id, ...overlayShapeIds]
-				editor.groupShapes(groupedIds as never, { groupId, select: false })
-				editor.sendToBack([canvasImage.id])
-				editor.updateShape({
-					id: canvasImage.id,
-					type: 'image',
-					meta: { ...canvasImage.meta, rpgEnemyImageLayerVersion: 2 },
-				})
-				editor.updateShape({
-					id: groupId,
-					type: 'group',
-					meta: { rpgEnemyId: enemy.id },
-				})
-				nextEnemies = nextEnemies.map((item) =>
-					item.id === enemy.id ? { ...item, canvasGroupId: groupId } : item
-				)
-				migratedEnemies = true
-			}
-			const currentCanvasImage = enemy.canvasImageShapeId
-				? editor.getShape(enemy.canvasImageShapeId as never)
-				: undefined
-			if (
-				currentCanvasImage?.type === 'image' &&
-				currentCanvasImage.meta.rpgEnemyImageLayerVersion !== 2 &&
-				enemy.canvasGroupId &&
-				currentCanvasImage.parentId === enemy.canvasGroupId
-			) {
-				editor.sendToBack([currentCanvasImage.id])
-				editor.updateShape({
-					id: currentCanvasImage.id,
-					type: 'image',
-					meta: {
-						...currentCanvasImage.meta,
-						rpgEnemyImageLayerVersion: 2,
-					},
-				})
-			}
-
-			const overlayIds = getEnemyCanvasOverlayIds(enemy)
-			const hasOverlayIds = Object.values(overlayIds).every(Boolean)
-			const overlayShapes = Object.values(overlayIds).map((id) =>
-				id ? editor.getShape(id as never) : undefined
-			)
-			if (hasOverlayIds && overlayShapes.every((overlay) => overlay !== undefined)) {
-				const hpBackground = enemy.canvasHpBarBackgroundShapeId
-					? editor.getShape(enemy.canvasHpBarBackgroundShapeId as never)
-					: undefined
-				const hpFill = enemy.canvasHpBarFillShapeId
-					? editor.getShape(enemy.canvasHpBarFillShapeId as never)
-					: undefined
-				if (hpBackground?.type === 'geo' && hpFill?.type === 'geo') {
-					const groupId = replaceEnemyHpBarWithLines(
-						editor,
-						enemy,
-						shape,
-						hpBackground,
-						hpFill
-					)
-					nextEnemies = nextEnemies.map((item) =>
-						item.id === enemy.id ? { ...item, canvasGroupId: groupId } : item
-					)
-					migratedEnemies = true
-					continue
-				}
-				if (hpBackground?.type !== 'line' || hpFill?.type !== 'line') continue
-				syncEnemyCanvasOverlayShapes(editor, enemy)
-				continue
-			}
-
-			for (const id of Object.values(overlayIds)) {
-				if (id && editor.getShape(id as never)) editor.deleteShape(id as never)
-			}
-			const createdOverlayIds = createEnemyCanvasOverlayShapes(editor, enemy, shape)
-			const previousGroup =
-				enemy.canvasGroupId && editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
-					? enemy.canvasGroupId
-					: undefined
-			const imageShape =
-				enemy.canvasImageShapeId && editor.getShape(enemy.canvasImageShapeId as never)
-					? enemy.canvasImageShapeId
-					: undefined
-			const groupId = getEnemyCanvasOverlayGroupId(enemy)
-			const groupedIds = previousGroup
-				? [previousGroup, ...Object.values(createdOverlayIds)]
-				: [shape.id, ...(imageShape ? [imageShape] : []), ...Object.values(createdOverlayIds)]
-			editor.groupShapes(groupedIds as never, { groupId, select: false })
-			if (imageShape) editor.sendToBack([createShapeId(imageShape)])
-			editor.updateShape({
-				id: groupId,
-				type: 'group',
-				meta: { rpgEnemyId: enemy.id },
-			})
-			nextEnemies = nextEnemies.map((item) =>
-				item.id === enemy.id
-					? { ...item, ...createdOverlayIds, canvasGroupId: groupId }
-					: item
-			)
-			migratedEnemies = true
-		}
-
-		if (migratedEnemies) {
-			const nextCampaign = { ...campaign, enemies: nextEnemies }
-			store.put([nextCampaign as unknown as TLRecord])
-			setCampaign(nextCampaign)
-		}
-	}, [campaign, editor, store])
-
-	useEffect(() => {
-		const syncConditionOverlays = () => {
-			const currentCampaign = campaignRef.current
-			if (!currentCampaign) return
-			const targets = [
-				...currentCampaign.enemies.map((target) => ({ target, effects: target.effects ?? [] })),
-				...(currentCampaign.characters ?? []).map((target) => ({
-					target,
-					effects: target.effects ?? [],
-				})),
-			]
-			for (const { target, effects } of targets) {
-				if (!target.canvasShapeId) continue
-				const token = editor.getShape(target.canvasShapeId as never)
-				if (!token) continue
-				const bounds = editor.getShapePageBounds(token)
-				if (!bounds) continue
-				for (const [index, effect] of effects.entries()) {
-					if (!effect.canvasShapeId) continue
-					const overlay = editor.getShape(effect.canvasShapeId as never)
-					if (overlay?.type !== 'rpg_condition') continue
-					const x = bounds.x + (bounds.w - overlay.props.w) / 2
-					const y = bounds.y - (index + 1) * 26
-					if (Math.abs(overlay.x - x) > 0.5 || Math.abs(overlay.y - y) > 0.5) {
-						editor.run(
-							() => editor.updateShape({ id: overlay.id, type: 'rpg_condition', x, y }),
-							{ ignoreShapeLock: true }
-						)
-					}
-				}
-			}
-		}
-		syncConditionOverlays()
-		return store.listen(syncConditionOverlays)
-	}, [editor, store])
 
 	/** Persists a complete campaign record to the room's synchronized document store. */
 	const save = (next: RpgCampaignRecord) => {
@@ -1454,6 +1066,27 @@ export function RpgPanel({
 		if (editingMacroId === id) resetMacroEditor()
 	}
 
+	const removeEnemy = (enemy: RpgEnemy) => {
+		if (!campaign) return
+		if (enemy.canvasShapeId) {
+			if (enemy.canvasGroupId) {
+				editor.deleteShape(enemy.canvasGroupId as never)
+			} else {
+				editor.deleteShape(enemy.canvasShapeId as never)
+				if (enemy.canvasImageShapeId) {
+					const imageShape = editor
+						.getCurrentPageShapes()
+						.find((shape) => shape.id === enemy.canvasImageShapeId)
+					if (imageShape) editor.deleteShape(imageShape.id)
+				}
+			}
+		}
+		save({
+			...campaign,
+			enemies: campaign.enemies.filter((item) => item.id !== enemy.id),
+		})
+	}
+
 	/** Places a translucent fog-of-war rectangle in the current viewport. */
 	const addFog = () => {
 		const bounds = editor.getViewportPageBounds()
@@ -1468,121 +1101,44 @@ export function RpgPanel({
 		})
 	}
 
-	const parsedSides = diceResult
-		? getSidesFromExpression(diceResult.expression, diceResult.dice.length)
-		: []
-
 	if (!campaign) return null
+	const macroEditor: RpgMacroEditorState = {
+		editingId: editingMacroId,
+		name: macroName,
+		setName: setMacroName,
+		expression: macroExpression,
+		setExpression: setMacroExpression,
+		type: macroType,
+		setType: setMacroType,
+		damageExpression: macroDamageExpression,
+		setDamageExpression: setMacroDamageExpression,
+		dc: macroDc,
+		setDc: setMacroDc,
+		saveAbility: macroSaveAbility,
+		setSaveAbility: setMacroSaveAbility,
+		saveSuccess: macroSaveSuccess,
+		setSaveSuccess: setMacroSaveSuccess,
+		conditionName: macroConditionName,
+		setConditionName: setMacroConditionName,
+		conditionColor: macroConditionColor,
+		setConditionColor: setMacroConditionColor,
+	}
 	const pendingMacro = campaign.macros.find((macro) => macro.id === pendingMacroId)
-	const filteredMacros = campaign.macros.filter((macro) =>
-		macro.name.toLocaleLowerCase().includes(commandSearch.trim().toLocaleLowerCase())
-	)
 
 	return (
 		<>
-			{commandPaletteOpen && (
-				<div
-					className="RpgCommandPaletteBackdrop"
-					onMouseDown={(event) => {
-						if (event.target === event.currentTarget) setCommandPaletteOpen(false)
-					}}
-				>
-					<section
-						className="RpgCommandPalette"
-						role="dialog"
-						aria-modal="true"
-						aria-label="Buscar y ejecutar macro"
-					>
-						<div className="RpgCommandPaletteSearch">
-							<input
-								autoFocus
-								value={commandSearch}
-								onChange={(event) => setCommandSearch(event.target.value)}
-								aria-label="Buscar macro"
-								placeholder="Buscar macro…"
-							/>
-							<button
-								onClick={() => setCommandPaletteOpen(false)}
-								aria-label="Cerrar paleta de comandos"
-							>
-								×
-							</button>
-						</div>
-						<div className="RpgCommandPaletteResults">
-							{filteredMacros.map((macro) => {
-								const macroType =
-									RPG_MACRO_TYPES.find(
-										(type) => type.value === (macro.type ?? 'utility')
-									) ?? RPG_MACRO_TYPES[RPG_MACRO_TYPES.length - 1]
-								return (
-									<button
-										key={macro.id}
-										onClick={() => executeMacro(macro)}
-										className="RpgCommandPaletteItem"
-									>
-										<span>{macroType.icon} {macro.name}</span>
-										<small>{macroType.label} · {macro.expression}</small>
-									</button>
-								)
-							})}
-							{filteredMacros.length === 0 && <span>No se encontraron macros</span>}
-						</div>
-						<small>Ctrl + Espacio para buscar · Esc para cerrar</small>
-					</section>
-				</div>
-			)}
-			{diceResult && (
-				<div className="DiceRollOverlay" role="status" key={diceResult.id}>
-					<div className="DiceRollOverlay-player">{diceResult.player} tira {diceResult.expression}</div>
-					<div className="DiceRollOverlay-dice">
-						{diceResult.dice.map((die, index) => {
-							const value = typeof die === 'number' ? die : die.value
-							const sides = typeof die === 'number' ? parsedSides[index] : die.sides
-							return (
-								<span
-									key={index}
-									className={sides ? `die-shape die-d${sides}` : undefined}
-									data-sides={sides}
-									style={{ animationDelay: `${index * 80}ms` }}
-								>
-									{value}
-								</span>
-							)
-						})}
-						{diceResult.modifier !== 0 && (
-							<span className="DiceRollOverlay-modifier">
-								{diceResult.modifier >= 0 ? '+' : ''}
-								{diceResult.modifier}
-							</span>
-						)}
-					</div>
-					<strong className="DiceRollOverlay-total">{diceResult.total}</strong>
-					{diceResult.combatFeedback && (
-						<strong
-							className={`DiceRollOverlay-feedback is-${diceResult.combatFeedback.type}`}
-						>
-							{diceResult.combatFeedback.type === 'hit'
-								? 'HIT'
-								: diceResult.combatFeedback.type === 'miss'
-									? 'MISS'
-									: diceResult.combatFeedback.type === 'critical'
-										? 'CRITICAL HIT'
-										: '☠ Derrotado'}{' '}
-							· {diceResult.combatFeedback.target}
-						</strong>
-					)}
-				</div>
-			)}
-			{pendingMacro && (
-				<div className="RpgTargetFocus" role="status" aria-live="polite">
-					<div>
-						<strong>Modo objetivo: {pendingMacro.name}</strong>
-						<span>Haz clic izquierdo en el token afectado · Esc para cancelar</span>
-						{targetFocusMessage && <small>{targetFocusMessage}</small>}
-					</div>
-					<button onClick={() => setPendingMacroId(null)}>Cancelar</button>
-				</div>
-			)}
+			<RpgPanelOverlays
+				commandPaletteOpen={commandPaletteOpen}
+				commandSearch={commandSearch}
+				macros={campaign.macros}
+				diceResult={diceResult}
+				pendingMacro={pendingMacro}
+				targetFocusMessage={targetFocusMessage}
+				onSearchChange={setCommandSearch}
+				onCloseCommandPalette={() => setCommandPaletteOpen(false)}
+				onExecuteMacro={executeMacro}
+				onCancelTarget={() => setPendingMacroId(null)}
+			/>
 			{panelOpen ? (
 				<aside className="RpgPanel">
 					<header className="RpgPanel-header">
@@ -1626,184 +1182,18 @@ export function RpgPanel({
 				</div>
 			</CollapsibleSection>
 					{/* Bloque sección de macros */}
-			<CollapsibleSection title="Macros">
-				<div className="MacroList">
-					{/* Macros ya guardados */}
-					{campaign.macros.map((macro) => (
-						<div className="MacroItem" key={macro.id}>
-							<button
-								className="MacroRoll"
-								onClick={() => executeMacro(macro)}
-								title={macro.expression}
-							>
-								{RPG_MACRO_TYPES.find((type) => type.value === (macro.type ?? 'utility'))
-									?.icon ?? '🎲'}{' '}
-								{macro.name}
-							</button>
-							<select
-								className="MacroTypeSelect"
-								aria-label={`Tipo de macro ${macro.name}`}
-								value={macro.type ?? 'utility'}
-								onChange={(event) => {
-									if (isRpgMacroType(event.target.value)) {
-										updateMacroType(macro.id, event.target.value)
-									}
-								}}
-							>
-								{RPG_MACRO_TYPES.map((type) => (
-									<option key={type.value} value={type.value}>
-										{type.label}
-									</option>
-								))}
-							</select>
-							<button
-								className="MacroEdit"
-								onClick={() => editMacro(macro)}
-								aria-label={`Editar macro ${macro.name}`}
-								title={`Editar macro ${macro.name}`}
-							>
-								Editar
-							</button>
-							<button
-								className="MacroFavorite"
-								onClick={() => toggleMacroFavorite(macro.id)}
-								aria-label={
-									typeof macro.favoriteOrder === 'number'
-										? `Quitar ${macro.name} de favoritos`
-										: `Añadir ${macro.name} a favoritos`
-								}
-								title={
-									typeof macro.favoriteOrder === 'number'
-										? 'Quitar de favoritos'
-										: 'Añadir a favoritos'
-								}
-							>
-								{typeof macro.favoriteOrder === 'number' ? '★' : '☆'}
-							</button>
-							<button
-								className="MacroDelete"
-								onClick={() => removeMacro(macro.id)}
-								aria-label={`Eliminar macro ${macro.name}`}
-								title={`Eliminar macro ${macro.name}`}
-							>
-								×
-							</button>
-						</div>
-					))}
-				</div>
-				<div className="RpgGrid">
-					<input
-						value={macroName}
-						onChange={(event) => setMacroName(event.target.value)}
-						aria-label={editingMacroId ? 'Nombre de la macro' : 'Nombre de la nueva macro'}
-						placeholder="Ataque espada"
+					<RpgMacroSection
+						macros={campaign.macros}
+						editor={macroEditor}
+						onExecute={executeMacro}
+						onUpdateType={updateMacroType}
+						onToggleFavorite={toggleMacroFavorite}
+						onEdit={editMacro}
+						onRemove={removeMacro}
+						onSubmit={addMacro}
+						onCancel={resetMacroEditor}
 					/>
-					{macroType !== 'save' && macroType !== 'spell' && (
-						<input
-							value={macroExpression}
-							onChange={(event) => setMacroExpression(event.target.value)}
-							aria-label="Expresión de la nueva macro"
-							placeholder={macroType === 'attack' ? '1d20+7' : '1d20'}
-						/>
-					)}
-					<select
-						className="MacroTypeSelect"
-						aria-label="Tipo de la nueva macro"
-						value={macroType}
-						onChange={(event) => {
-							if (isRpgMacroType(event.target.value)) setMacroType(event.target.value)
-						}}
-					>
-						{RPG_MACRO_TYPES.map((type) => (
-							<option key={type.value} value={type.value}>
-								{type.label}
-							</option>
-						))}
-					</select>
-					{(macroType === 'attack' || macroType === 'spell') && (
-						<input
-							value={macroDamageExpression}
-							onChange={(event) => setMacroDamageExpression(event.target.value)}
-							aria-label={macroType === 'attack' ? 'Expresión de daño' : 'Daño del hechizo'}
-							placeholder="1d8+3"
-						/>
-					)}
-					{(macroType === 'save' || macroType === 'spell') && (
-						<select
-							aria-label="Característica de salvación"
-							value={macroSaveAbility}
-							onChange={(event) => {
-								const ability = RPG_ABILITIES.find((item) => item.value === event.target.value)
-								if (ability) setMacroSaveAbility(ability.value)
-							}}
-						>
-							{RPG_ABILITIES.map((ability) => (
-								<option key={ability.value} value={ability.value}>
-									Salvación {ability.label}
-								</option>
-							))}
-						</select>
-					)}
-					{macroType === 'spell' && (
-						<input
-							type="number"
-							min={1}
-							max={30}
-							value={macroDc}
-							onChange={(event) => setMacroDc(Number(event.target.value))}
-							aria-label="Dificultad de salvación del hechizo"
-							placeholder="CD"
-						/>
-					)}
-					{macroType === 'spell' && (
-						<>
-							<select
-								aria-label="Efecto si supera la salvación"
-								value={macroSaveSuccess}
-								onChange={(event) => {
-									if (isRpgSpellSaveSuccess(event.target.value)) {
-										setMacroSaveSuccess(event.target.value)
-									}
-								}}
-							>
-								<option value="half_damage">Mitad de daño al superar</option>
-								<option value="none">Sin efecto al superar</option>
-							</select>
-							<input
-								value={macroConditionName}
-								onChange={(event) => setMacroConditionName(event.target.value)}
-								aria-label="Estado aplicado si falla la salvación"
-								placeholder="Estado opcional (p. ej. Aturdido)"
-							/>
-							<input
-								type="color"
-								value={macroConditionColor}
-								onChange={(event) => setMacroConditionColor(event.target.value)}
-								aria-label="Color del estado"
-								title="Color del estado"
-							/>
-						</>
-					)}
-					<button
-						onClick={addMacro}
-						disabled={
-							!macroName.trim() ||
-							((macroType === 'attack' || macroType === 'spell') &&
-								!macroDamageExpression.trim()) ||
-							(macroType !== 'save' &&
-								macroType !== 'spell' &&
-								!macroExpression.trim())
-						}
-					>
-						{editingMacroId ? 'Guardar cambios' : 'Añadir macro'}
-					</button>
-					{editingMacroId && (
-						<button onClick={resetMacroEditor}>Cancelar edición</button>
-					)}
-				</div>
-			</CollapsibleSection>
-					{/* Bloque sección de iniciativa */}
-			<CollapsibleSection title="Iniciativa">
+						<CollapsibleSection title="Iniciativa">
 				<div className="RpgRow">
 					<input
 						value={participant}
@@ -1866,279 +1256,56 @@ export function RpgPanel({
 				</div>
 			</CollapsibleSection>
 
-			<CollapsibleSection title="Personajes">
-				<div className="RpgGrid">
-					<input
-						value={characterName}
-						onChange={(event) => setCharacterName(event.target.value)}
-						aria-label="Nombre del personaje"
-						placeholder="Nombre del personaje"
+					<RpgCharacterSection
+						characters={campaign.characters ?? []}
+						name={characterName}
+						setName={setCharacterName}
+						hp={characterHp}
+						setHp={setCharacterHp}
+						ac={characterAc}
+						setAc={setCharacterAc}
+						scores={characterScores}
+						onScoreChange={(ability, value) =>
+							setCharacterScores({ ...characterScores, [ability]: value })
+						}
+						savingThrows={characterSaves}
+						onSavingThrowChange={(ability, value) =>
+							setCharacterSaves({ ...characterSaves, [ability]: value })
+						}
+						error={characterError}
+						onAdd={addCharacter}
+						onChangeHp={changeCharacterHp}
+						onRemoveCondition={(characterId, effect) =>
+							removeCondition('character', characterId, effect)
+						}
+						onRemove={(characterId) =>
+							save({
+								...campaign,
+								characters: (campaign.characters ?? []).filter(
+									(character) => character.id !== characterId
+								),
+							})
+						}
 					/>
-					<input
-						type="number"
-						min={1}
-						value={characterHp}
-						onChange={(event) => setCharacterHp(Number(event.target.value))}
-						aria-label="Puntos de vida del personaje"
-						placeholder="HP"
+					<RpgEnemySection
+						enemies={campaign.enemies}
+						name={enemyName}
+						setName={setEnemyName}
+						hp={enemyHp}
+						setHp={setEnemyHp}
+						ac={enemyAc}
+						setAc={setEnemyAc}
+						imageBusy={imageBusy}
+						imageError={imageError}
+						onAdd={addEnemy}
+						onSetImage={(enemy, file) => void setEnemyImage(enemy, file)}
+						onChangeHp={changeEnemyHp}
+						onRemoveCondition={(enemyId, effect) =>
+							removeCondition('enemy', enemyId, effect)
+						}
+						onRemove={removeEnemy}
 					/>
-					<input
-						type="number"
-						min={0}
-						value={characterAc}
-						onChange={(event) => setCharacterAc(Number(event.target.value))}
-						aria-label="Clase de armadura del personaje"
-						placeholder="CA"
-					/>
-					<div className="RpgAbilityGrid">
-						{RPG_ABILITIES.map((ability) => (
-							<label className="RpgAbilityField" key={ability.value}>
-								<span>{ability.label}</span>
-								<input
-									type="number"
-									min={1}
-									max={30}
-									value={characterScores[ability.value]}
-									onChange={(event) =>
-										setCharacterScores((current) => ({
-											...current,
-											[ability.value]: Number(event.target.value),
-										}))
-									}
-									aria-label={`${ability.label} puntuación`}
-								/>
-								<input
-									type="number"
-									value={characterSaves[ability.value]}
-									onChange={(event) =>
-										setCharacterSaves((current) => ({
-											...current,
-											[ability.value]: event.target.value,
-										}))
-									}
-									aria-label={`${ability.label} bonificador de salvación opcional`}
-									placeholder={formatModifier(getAbilityModifier(characterScores[ability.value]))}
-									title="Bonificador de salvación; vacío = modificador de característica"
-								/>
-							</label>
-						))}
-					</div>
-					<button onClick={addCharacter} disabled={!characterName.trim()}>
-						Vincular al token seleccionado
-					</button>
-				</div>
-				{characterError && <p className="RpgError" role="alert">{characterError}</p>}
-				<div className="EnemyList">
-					{(campaign.characters ?? []).map((character) => (
-						<div className="EnemyCard" key={character.id}>
-							<strong>{character.name}</strong>
-							<span>
-								{character.playerName} ·{' '}
-								{character.hp === 0
-									? '☠ Derrotado'
-									: `${character.hp}/${character.maxHp} HP`}{' '}
-								· CA {character.ac}
-							</span>
-							<div className="RpgCharacterStats">
-								{RPG_ABILITIES.map((ability) => (
-									<span key={ability.value}>
-										{ability.label}{' '}
-										{formatModifier(
-											character.savingThrows[ability.value] ??
-												getAbilityModifier(character.abilityScores[ability.value])
-										)}
-									</span>
-								))}
-							</div>
-							{character.effects?.length ? (
-								<div className="RpgConditions">
-									{character.effects.map((effect) => (
-										<span
-											className="RpgCondition"
-											key={effect.id}
-											style={{ color: effect.color, borderColor: effect.color }}
-										>
-											{effect.name}
-											<button
-												onClick={() =>
-													removeCondition('character', character.id, effect)
-												}
-												aria-label={`Quitar ${effect.name} de ${character.name}`}
-											>
-												×
-											</button>
-										</span>
-									))}
-								</div>
-							) : null}
-							<div className="RpgRow">
-								<button onClick={() => changeCharacterHp(character.id, -1)}>-1 HP</button>
-								<button onClick={() => changeCharacterHp(character.id, 1)}>+1 HP</button>
-								<button
-									onClick={() =>
-										save({
-											...campaign,
-											characters: (campaign.characters ?? []).filter(
-												(item) => item.id !== character.id
-											),
-										})
-									}
-									aria-label={`Eliminar personaje ${character.name}`}
-								>
-									×
-								</button>
-							</div>
-						</div>
-					))}
-				</div>
-			</CollapsibleSection>
-
-			<CollapsibleSection title="Enemigos">
-				<div className="RpgGrid">
-					<input
-						value={enemyName}
-						onChange={(event) => setEnemyName(event.target.value)}
-						placeholder="Goblin"
-					/>
-					<input
-						type="number"
-						value={enemyHp}
-						onChange={(event) => setEnemyHp(Number(event.target.value))}
-						placeholder="HP"
-					/>
-					<input
-						type="number"
-						value={enemyAc}
-						onChange={(event) => setEnemyAc(Number(event.target.value))}
-						placeholder="CA"
-					/>
-					<button onClick={addEnemy}>Añadir enemigo</button>
-				</div>
-				<div className="EnemyList">
-					{campaign.enemies.map((enemy) => (
-						<div className="EnemyCard" key={enemy.id}>
-							<div className="EnemyVisual">
-								{enemy.imageSrc ? (
-									<img
-										className="EnemyPortrait"
-										src={new URL(enemy.imageSrc, window.location.origin).toString()}
-										alt={enemy.name}
-									/>
-								) : (
-									<div className="EnemyPortraitPlaceholder" aria-label={`Sin imagen de ${enemy.name}`} />
-								)}
-								<div className="EnemyAc" role="img" aria-label={`Clase de armadura ${enemy.ac}`}>
-									<img src={CA_IMAGE_SRC} alt="" />
-									<strong>{enemy.ac}</strong>
-								</div>
-								<div className="EnemyHpOverlay">
-									<span>
-										{enemy.hp === 0 ? '☠ Derrotado' : `${enemy.hp}/${enemy.maxHp} HP`}
-									</span>
-									<div
-										className={`HpBar${
-											enemy.maxHp > 0 && enemy.hp / enemy.maxHp <= 0.25
-												? ' is-critical'
-												: enemy.maxHp > 0 && enemy.hp / enemy.maxHp <= 0.5
-													? ' is-warning'
-													: ''
-										}`}
-										role="progressbar"
-										aria-label={`Puntos de vida de ${enemy.name}`}
-										aria-valuemin={0}
-										aria-valuemax={enemy.maxHp}
-										aria-valuenow={Math.max(0, Math.min(enemy.maxHp, enemy.hp))}
-									>
-										<div
-											style={{
-												width: `${
-													enemy.maxHp > 0
-														? Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100))
-														: 0
-												}%`,
-											}}
-										/>
-									</div>
-								</div>
-							</div>
-							<div className="EnemyTitle">
-								<strong>{enemy.name}</strong>
-							</div>
-							{enemy.effects?.length ? (
-								<div className="RpgConditions">
-									{enemy.effects.map((effect) => (
-										<span
-											className="RpgCondition"
-											key={effect.id}
-											style={{ color: effect.color, borderColor: effect.color }}
-										>
-											{effect.name}
-											<button
-												onClick={() =>
-													removeCondition('enemy', enemy.id, effect)
-												}
-												aria-label={`Quitar ${effect.name} de ${enemy.name}`}
-											>
-												×
-											</button>
-										</span>
-									))}
-								</div>
-							) : null}
-							<div
-								className="EnemyImagePasteTarget"
-							>
-								<label>
-									{imageBusy === enemy.id ? 'Subiendo imagen…' : 'Elegir imagen'}
-									<input
-										type="file"
-										accept="image/*"
-										disabled={imageBusy === enemy.id}
-										onChange={(event) => {
-											const file = event.target.files?.[0]
-											if (file) void setEnemyImage(enemy, file)
-											event.target.value = ''
-										}}
-									/>
-								</label>
-								<p>Para pegar: selecciona el bloque del enemigo en la pizarra y usa Ctrl+V.</p>
-							</div>
-							<div className="RpgRow">
-								<button onClick={() => changeEnemyHp(enemy.id, -5)}>-5</button>
-								<button onClick={() => changeEnemyHp(enemy.id, -1)}>-1</button>
-								<button onClick={() => changeEnemyHp(enemy.id, 1)}>+1</button>
-								<button onClick={() => changeEnemyHp(enemy.id, 5)}>+5</button>
-								<button
-									onClick={() => {
-										if (enemy.canvasShapeId) {
-											if (enemy.canvasGroupId) {
-												editor.deleteShape(enemy.canvasGroupId as never)
-											} else {
-												editor.deleteShape(enemy.canvasShapeId as never)
-												if (enemy.canvasImageShapeId) {
-													const imageShape = editor
-														.getCurrentPageShapes()
-														.find((shape) => shape.id === enemy.canvasImageShapeId)
-													if (imageShape) editor.deleteShape(imageShape.id)
-												}
-											}
-										}
-										save({
-											...campaign,
-											enemies: campaign.enemies.filter((item) => item.id !== enemy.id),
-										})
-									}}
-								>
-									×
-								</button>
-							</div>
-						</div>
-					))}
-				</div>
-				{imageError && <p className="EnemyImageError" role="alert">{imageError}</p>}
-			</CollapsibleSection>
-
-			<CollapsibleSection title="Niebla de guerra">
+						<CollapsibleSection title="Niebla de guerra">
 				<button className="RpgPrimary" onClick={addFog}>
 					Crear zona oculta
 				</button>
@@ -2178,453 +1345,5 @@ export function RpgPanel({
 				</aside>
 			)}
 		</>
-	)
-}
-
-type EnemyCanvasOverlayIds = Pick<
-	RpgEnemy,
-	| 'canvasNameShapeId'
-	| 'canvasAcImageShapeId'
-	| 'canvasAcValueShapeId'
-	| 'canvasHpTextShapeId'
-	| 'canvasHpBarBackgroundShapeId'
-	| 'canvasHpBarFillShapeId'
->
-type CreatedEnemyCanvasOverlayIds = {
-	[Key in keyof EnemyCanvasOverlayIds]-?: ReturnType<typeof createShapeId>
-}
-
-/** Returns the stored IDs of the enemy's name, CA, and HP overlay shapes. */
-function getEnemyCanvasOverlayIds(enemy: RpgEnemy): EnemyCanvasOverlayIds {
-	return {
-		canvasNameShapeId: enemy.canvasNameShapeId,
-		canvasAcImageShapeId: enemy.canvasAcImageShapeId,
-		canvasAcValueShapeId: enemy.canvasAcValueShapeId,
-		canvasHpTextShapeId: enemy.canvasHpTextShapeId,
-		canvasHpBarBackgroundShapeId: enemy.canvasHpBarBackgroundShapeId,
-		canvasHpBarFillShapeId: enemy.canvasHpBarFillShapeId,
-	}
-}
-
-/** Builds the static tldraw image asset used by CA badges on the canvas. */
-function createCaShieldAsset(): TLImageAsset {
-	return {
-		id: CA_IMAGE_ASSET_ID,
-		typeName: 'asset',
-		type: 'image',
-		props: {
-			name: 'CA.png',
-			src: CA_IMAGE_SRC,
-			w: 329,
-			h: 356,
-			mimeType: 'image/png',
-			isAnimated: false,
-		},
-		meta: {},
-	}
-}
-
-/** Creates the synchronized name, CA, and HP shapes that visually overlay an enemy token. */
-function createEnemyCanvasOverlayShapes(
-	editor: Editor,
-	enemy: RpgEnemy,
-	token: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>
-): CreatedEnemyCanvasOverlayIds {
-	const caAsset = createCaShieldAsset()
-	if (!editor.getAsset(caAsset.id)) editor.createAssets([caAsset])
-
-	const bounds = editor.getShapePageBounds(token)
-	const x = bounds?.x ?? token.x
-	const y = bounds?.y ?? token.y
-	const width = bounds?.w ?? token.props.w
-	const height = bounds?.h ?? token.props.h
-	const iconWidth = 28
-	const iconHeight = 30
-	const acTextWidth = iconWidth + 16
-	const barInset = 8
-	const barWidth = Math.max(1, width - barInset * 2)
-	const hpLabel = enemy.hp === 0 ? '☠ Derrotado' : `${enemy.hp}/${enemy.maxHp} HP`
-	const hpRatio = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
-	const meta = { rpgEnemyId: enemy.id }
-	const ids: CreatedEnemyCanvasOverlayIds = {
-		canvasNameShapeId: getEnemyCanvasOverlayId(enemy, 'name'),
-		canvasAcImageShapeId: getEnemyCanvasOverlayId(enemy, 'ac-image'),
-		canvasAcValueShapeId: getEnemyCanvasOverlayId(enemy, 'ac-value'),
-		canvasHpTextShapeId: getEnemyCanvasOverlayId(enemy, 'hp-text'),
-		canvasHpBarBackgroundShapeId: getEnemyCanvasOverlayId(enemy, 'hp-background'),
-		canvasHpBarFillShapeId: getEnemyCanvasOverlayId(enemy, 'hp-fill'),
-	}
-
-	editor.createShape({
-		id: ids.canvasNameShapeId,
-		type: 'text',
-		x,
-		y: y + height + 3,
-		meta: { ...meta, rpgEnemyOverlay: 'name', rpgEnemyValue: enemy.name },
-		props: {
-			color: 'black',
-			size: 's',
-			font: 'sans',
-			textAlign: 'middle',
-			w: width,
-			richText: toRichText(enemy.name),
-			autoSize: false,
-		},
-	})
-	editor.createShape({
-		id: ids.canvasAcImageShapeId,
-		type: 'image',
-		x: x + width - iconWidth - 6,
-		y: y + 5,
-		meta: { ...meta, rpgEnemyOverlay: 'ac-icon' },
-		props: {
-			assetId: caAsset.id,
-			w: iconWidth,
-			h: iconHeight,
-			altText: 'Clase de armadura',
-		},
-	})
-	editor.createShape({
-		id: ids.canvasAcValueShapeId,
-		type: 'text',
-		x: x + width - iconWidth - 6 - (acTextWidth - iconWidth) / 2,
-		y: y + 8,
-		meta: { ...meta, rpgEnemyOverlay: 'ac-value', rpgEnemyValue: String(enemy.ac) },
-		props: {
-			color: 'black',
-			size: 's',
-			font: 'sans',
-			textAlign: 'middle',
-			w: acTextWidth,
-			richText: toRichText(String(enemy.ac)),
-			autoSize: false,
-		},
-	})
-	editor.createShape({
-		id: ids.canvasHpTextShapeId,
-		type: 'text',
-		x: x + barInset,
-		y: y + height - 32,
-		meta: {
-			...meta,
-			rpgEnemyOverlay: 'hp-text',
-			rpgEnemyValue: hpLabel,
-		},
-		props: {
-			color: 'white',
-			size: 's',
-			font: 'sans',
-			textAlign: 'middle',
-			w: barWidth,
-			richText: toRichText(hpLabel),
-			autoSize: false,
-		},
-	})
-	createHpBarLine(
-		editor,
-		ids.canvasHpBarBackgroundShapeId,
-		x + barInset,
-		y + height - 6,
-		barWidth,
-		'grey',
-		{ ...meta, rpgEnemyOverlay: 'hp-bar-background' }
-	)
-	createHpBarLine(
-		editor,
-		ids.canvasHpBarFillShapeId,
-		x + barInset,
-		y + height - 6,
-		Math.max(0.1, barWidth * hpRatio),
-		getEnemyHpColor(hpRatio),
-		{
-			...meta,
-			rpgEnemyOverlay: 'hp-bar-fill',
-			rpgEnemyHpRatio: hpRatio,
-		},
-		hpRatio > 0 ? 1 : 0
-	)
-	return ids
-}
-
-/** Draws a solid line for one layer of the canvas HP bar. */
-function createHpBarLine(
-	editor: Editor,
-	id: ReturnType<typeof createShapeId>,
-	x: number,
-	y: number,
-	width: number,
-	color: 'grey' | 'green' | 'yellow' | 'red',
-	meta: Record<string, string | number | boolean>,
-	opacity = 1
-) {
-	editor.createShape({
-		id,
-		type: 'line',
-		x,
-		y,
-		opacity,
-		meta,
-		props: {
-			color,
-			dash: 'solid',
-			size: 'xl',
-			spline: 'line',
-			scale: 1,
-			points: {
-				a1: { id: 'a1', index: 'a1' as IndexKey, x: 0, y: 0 },
-				a2: { id: 'a2', index: 'a2' as IndexKey, x: width, y: 0 },
-			},
-		},
-	})
-}
-
-/** Replaces legacy rectangular HP-bar shapes with solid lines and regroups the enemy token. */
-function replaceEnemyHpBarWithLines(
-	editor: Editor,
-	enemy: RpgEnemy,
-	token: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>,
-	oldBackground: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>,
-	oldFill: Extract<ReturnType<Editor['getShape']>, { type: 'geo' }>
-) {
-	const bounds = editor.getShapePageBounds(oldBackground)
-	const x = bounds?.x ?? oldBackground.x
-	const y = bounds ? bounds.y + bounds.h / 2 : oldBackground.y + oldBackground.props.h / 2
-	const width = bounds?.w ?? oldBackground.props.w
-	const ratio = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
-	const meta = { rpgEnemyId: enemy.id }
-	const backgroundId = oldBackground.id
-	const fillId = oldFill.id
-
-	editor.deleteShape(backgroundId)
-	editor.deleteShape(fillId)
-	createHpBarLine(editor, backgroundId, x, y, width, 'grey', {
-		...meta,
-		rpgEnemyOverlay: 'hp-bar-background',
-	})
-	createHpBarLine(
-		editor,
-		fillId,
-		x,
-		y,
-		Math.max(0.1, width * ratio),
-		getEnemyHpColor(ratio),
-		{
-			...meta,
-			rpgEnemyOverlay: 'hp-bar-fill',
-			rpgEnemyHpRatio: ratio,
-		},
-		ratio > 0 ? 1 : 0
-	)
-
-	const previousGroup =
-		enemy.canvasGroupId && editor.getShape(enemy.canvasGroupId as never)?.type === 'group'
-			? enemy.canvasGroupId
-			: undefined
-	const imageShape =
-		enemy.canvasImageShapeId && editor.getShape(enemy.canvasImageShapeId as never)
-			? enemy.canvasImageShapeId
-			: undefined
-	const otherOverlayIds = Object.values(getEnemyCanvasOverlayIds(enemy)).filter(
-		(id) => id && id !== enemy.canvasHpBarBackgroundShapeId && id !== enemy.canvasHpBarFillShapeId
-	)
-	const groupId = createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-hp-line`))
-	const groupedIds = previousGroup
-		? [previousGroup, backgroundId, fillId]
-		: [token.id, ...(imageShape ? [imageShape] : []), ...otherOverlayIds, backgroundId, fillId]
-	editor.groupShapes(groupedIds as never, { groupId, select: false })
-	editor.updateShape({ id: groupId, type: 'group', meta: { rpgEnemyId: enemy.id } })
-	syncEnemyCanvasOverlayShapes(editor, { ...enemy, canvasGroupId: groupId })
-	return groupId
-}
-
-/** Updates canvas overlay text and the HP bar after synchronized enemy data changes. */
-function syncEnemyCanvasOverlayShapes(editor: Editor, enemy: RpgEnemy) {
-	const name = enemy.canvasNameShapeId
-		? editor.getShape(enemy.canvasNameShapeId as never)
-		: undefined
-	if (name?.type === 'text' && name.meta.rpgEnemyValue !== enemy.name) {
-		editor.updateShape({
-			id: name.id,
-			type: 'text',
-			props: { richText: toRichText(enemy.name) },
-			meta: { ...name.meta, rpgEnemyValue: enemy.name },
-		})
-	}
-
-	const acValue = enemy.canvasAcValueShapeId
-		? editor.getShape(enemy.canvasAcValueShapeId as never)
-		: undefined
-	const acImage = enemy.canvasAcImageShapeId
-		? editor.getShape(enemy.canvasAcImageShapeId as never)
-		: undefined
-	if (acImage?.type === 'image' && acValue?.type === 'text') {
-		const textWidth = acImage.props.w + 16
-		const textX = acImage.x - (textWidth - acImage.props.w) / 2
-		const textY = acImage.y + (acImage.props.h - 24) / 2
-		if (
-			acValue.props.w !== textWidth ||
-			acValue.x !== textX ||
-			acValue.y !== textY
-		) {
-			editor.updateShape({
-				id: acValue.id,
-				type: 'text',
-				x: textX,
-				y: textY,
-				props: { w: textWidth },
-			})
-		}
-	}
-	if (acValue?.type === 'text' && acValue.meta.rpgEnemyValue !== String(enemy.ac)) {
-		editor.updateShape({
-			id: acValue.id,
-			type: 'text',
-			props: { richText: toRichText(String(enemy.ac)) },
-			meta: { ...acValue.meta, rpgEnemyValue: String(enemy.ac) },
-		})
-	}
-
-	const hpText = enemy.canvasHpTextShapeId
-		? editor.getShape(enemy.canvasHpTextShapeId as never)
-		: undefined
-	const hpLabel = enemy.hp === 0 ? '☠ Derrotado' : `${enemy.hp}/${enemy.maxHp} HP`
-	if (hpText?.type === 'text' && hpText.meta.rpgEnemyValue !== hpLabel) {
-		editor.updateShape({
-			id: hpText.id,
-			type: 'text',
-			props: { richText: toRichText(hpLabel) },
-			meta: { ...hpText.meta, rpgEnemyValue: hpLabel },
-		})
-	}
-
-	const hpBackground = enemy.canvasHpBarBackgroundShapeId
-		? editor.getShape(enemy.canvasHpBarBackgroundShapeId as never)
-		: undefined
-	const hpFill = enemy.canvasHpBarFillShapeId
-		? editor.getShape(enemy.canvasHpBarFillShapeId as never)
-		: undefined
-	if (hpBackground?.type !== 'line' || hpFill?.type !== 'line') return
-	if (hpFill.meta.rpgEnemyHpBarFillOnTop !== true) {
-		editor.bringToFront([hpFill.id])
-		editor.updateShape({
-			id: hpFill.id,
-			type: 'line',
-			meta: { ...hpFill.meta, rpgEnemyHpBarFillOnTop: true },
-		})
-	}
-
-	const hpRatio =
-		enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
-	const fillWidth = Math.max(0.1, hpBackground.props.points.a2.x * hpRatio)
-	const fillColor = getEnemyHpColor(hpRatio)
-	const points = {
-		...hpFill.props.points,
-		a2: { ...hpFill.props.points.a2, x: fillWidth },
-	}
-	if (
-		hpFill.meta.rpgEnemyHpRatio !== hpRatio ||
-		hpFill.props.points.a2.x !== fillWidth ||
-		hpFill.props.color !== fillColor ||
-		hpFill.opacity !== (hpRatio > 0 ? 1 : 0)
-	) {
-		editor.updateShape({
-			id: hpFill.id,
-			type: 'line',
-			opacity: hpRatio > 0 ? 1 : 0,
-			props: { points, color: fillColor },
-			meta: { ...hpFill.meta, rpgEnemyHpRatio: hpRatio },
-		})
-	}
-}
-
-/** Selects the board HP-bar color based on the enemy's remaining HP ratio. */
-function getEnemyHpColor(ratio: number): 'green' | 'yellow' | 'red' {
-	return ratio <= 0.25 ? 'red' : ratio <= 0.5 ? 'yellow' : 'green'
-}
-
-/** Creates a stable tldraw ID for one of an enemy's overlay shapes. */
-function getEnemyCanvasOverlayId(enemy: RpgEnemy, overlay: string) {
-	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:${overlay}`))
-}
-
-/** Creates the stable group ID used when an enemy token is first created. */
-function getEnemyCanvasGroupId(enemy: RpgEnemy) {
-	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group`))
-}
-
-/** Returns the stable group ID used to repair an enemy whose image was misaligned. */
-function getEnemyCanvasImageAlignedGroupId(enemy: RpgEnemy) {
-	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-image-aligned`))
-}
-
-/** Returns a new schema-versioned group ID after missing enemy overlays are rebuilt. */
-function getEnemyCanvasOverlayGroupId(enemy: RpgEnemy) {
-	return createShapeId(getHashForString(`rpg-enemy:${enemy.id}:canvas-group-overlays-v2`))
-}
-
-/** Calculates a centered crop so a source image fills the enemy token without distortion. */
-function getImageCoverCrop(
-	imageWidth: number,
-	imageHeight: number,
-	blockWidth: number,
-	blockHeight: number
-) {
-	const imageAspect = imageWidth / imageHeight
-	const blockAspect = blockWidth / blockHeight
-	if (Math.abs(imageAspect - blockAspect) < 0.001) return null
-
-	if (imageAspect > blockAspect) {
-		const visibleWidth = blockAspect / imageAspect
-		const inset = (1 - visibleWidth) / 2
-		return {
-			topLeft: { x: inset, y: 0 },
-			bottomRight: { x: 1 - inset, y: 1 },
-			isCircle: false,
-		}
-	}
-
-	const visibleHeight = imageAspect / blockAspect
-	const inset = (1 - visibleHeight) / 2
-	return {
-		topLeft: { x: 0, y: inset },
-		bottomRight: { x: 1, y: 1 - inset },
-		isCircle: false,
-	}
-}
-
-/** Renders a section with local expansion state or an expansion state controlled by its parent. */
-function CollapsibleSection({
-	title,
-	children,
-	expanded: controlledExpanded,
-	onExpandedChange,
-}: {
-	title: string
-	children: ReactNode
-	expanded?: boolean
-	onExpandedChange?: (expanded: boolean) => void
-}) {
-	const [localExpanded, setLocalExpanded] = useState(true)
-	const expanded = controlledExpanded ?? localExpanded
-	/** Toggles locally when uncontrolled, or delegates the change to the owning panel. */
-	const toggle = () => {
-		if (onExpandedChange) onExpandedChange(!expanded)
-		else setLocalExpanded(!expanded)
-	}
-
-	return (
-		<section className="RpgPanel-section">
-			<header className="RpgSection-header">
-				<h3>{title}</h3>
-				<button
-					onClick={toggle}
-					aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${title}`}
-					aria-expanded={expanded}
-				>
-					{expanded ? '−' : '+'}
-				</button>
-			</header>
-			{expanded && <div className="RpgSection-content">{children}</div>}
-		</section>
 	)
 }
