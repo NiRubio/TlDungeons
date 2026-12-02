@@ -1,14 +1,17 @@
 import { useSync } from '@tldraw/sync'
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Editor, Tldraw } from 'tldraw'
+import { defaultShapeUtils, Editor, Tldraw } from 'tldraw'
 import type { Editor as TldrawEditor } from 'tldraw'
 import { getBookmarkPreview } from '../getBookmarkPreview'
 import { multiplayerAssetStore } from '../multiplayerAssetStore'
 import { RpgPanel } from '../RpgPanel'
+import { RpgQuickToolbar } from '../RpgQuickToolbar'
+import { RpgConditionShapeUtil } from '../RpgConditionShape'
 import { rpgCampaignRecordConfig } from '../rpgData'
 
 const rpgRecords = { rpg_campaign: rpgCampaignRecordConfig }
+const rpgShapeUtils = [...defaultShapeUtils, RpgConditionShapeUtil]
 type ClipboardPasteHandler = NonNullable<TldrawEditor['options']['onClipboardPasteRaw']>
 
 /** Connects the shared drawing and RPG campaign to the room's multiplayer sync store. */
@@ -22,7 +25,14 @@ export function Room() {
 		// ...and how to handle static assets like images & videos
 		assets: multiplayerAssetStore,
 		records: rpgRecords,
+		shapeUtils: rpgShapeUtils,
 	})
+	const tldrawComponents = useMemo(
+		() => ({
+			Toolbar: () => <RpgQuickToolbar store={store.store} />,
+		}),
+		[store.store]
+	)
 	const [editor, setEditor] = useState<Editor | null>(null)
 	const clipboardPasteHandler = useRef<ClipboardPasteHandler | null>(null)
 	/** Keeps the RPG paste handler behind tldraw's single raw-clipboard callback. */
@@ -44,6 +54,8 @@ export function Room() {
 				// we can pass the connected store into the Tldraw component which will handle
 				// loading states & enable multiplayer UX like cursors & a presence menu
 				store={store}
+				components={tldrawComponents}
+				shapeUtils={rpgShapeUtils}
 				options={tldrawOptions}
 				onMount={(editor) => {
 					// when the editor is ready, we need to register our bookmark unfurling service
