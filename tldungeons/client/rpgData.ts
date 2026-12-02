@@ -33,11 +33,16 @@ export interface RpgAction {
 	text: string
 }
 
+export interface RpgDie {
+	value: number
+	sides: number
+}
+
 export interface RpgRoll {
 	id: string
 	player: string
 	expression: string
-	dice: number[]
+	dice: (RpgDie | number)[]
 	modifier: number
 	total: number
 	timestamp: number
@@ -101,7 +106,15 @@ export const rpgCampaignRecordConfig: CustomRecordInfo = {
 			id: T.string,
 			player: T.string,
 			expression: T.string,
-			dice: T.arrayOf(T.number),
+			dice: T.arrayOf(
+				T.or(
+					T.number,
+					T.object({
+						value: T.number,
+						sides: T.number,
+					})
+				)
+			),
 			modifier: T.number,
 			total: T.number,
 			timestamp: T.number,
@@ -130,8 +143,8 @@ export function rollDiceExpression(expression: string) {
 	const dicePattern = /([+-]?)(\d*)d(\d+)/gi
 	let total = 0
 	let modifier = 0
-	const dice: number[] = []
-	let match: RegExpExecArray | null
+	const dice: {value: number, sides: number}[] = []
+		let match: RegExpExecArray | null
 
 	while ((match = dicePattern.exec(normalized)) !== null) {
 		const sign = match[1] === '-' ? -1 : 1
@@ -142,13 +155,13 @@ export function rollDiceExpression(expression: string) {
 		}
 		for (let i = 0; i < count; i++) {
 			const value = Math.floor(Math.random() * sides) + 1
-			dice.push(value)
+			dice.push({ value, sides })
 			total += sign * value
 		}
 	}
-
-	const remainder = normalized.slice(0, normalized.length)
-	const modifierMatches = remainder.match(/([+-])(\d+)(?!d)/gi)
+	
+	const remainder = normalized.replace(dicePattern, '');
+	const modifierMatches = remainder.match(/[+-]\d+/g);
 	if (modifierMatches) {
 		for (const item of modifierMatches) {
 			modifier += Number(item)

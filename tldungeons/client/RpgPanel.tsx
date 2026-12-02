@@ -24,6 +24,25 @@ const CAMPAIGN_ID = 'rpg_campaign:campaign'
 const CA_IMAGE_SRC = '/images/CA.png'
 const CA_IMAGE_ASSET_ID = AssetRecordType.createId(getHashForString(CA_IMAGE_SRC))
 
+function getSidesFromExpression(expression: string, diceCount: number): number[] {
+	const sidesList: number[] = []
+	const pattern = /([+-]?)(\d*)d(\d+)/gi
+	const normalized = expression.replace(/\s+/g, '')
+	let match: RegExpExecArray | null
+
+	while ((match = pattern.exec(normalized)) !== null && sidesList.length < diceCount) {
+		const count = Number(match[2] || '1')
+		const sides = Number(match[3])
+		if (!Number.isInteger(count) || count < 1) continue
+		const diceToAdd = Math.min(count, diceCount - sidesList.length)
+		for (let i = 0; i < diceToAdd; i++) {
+			sidesList.push(sides)
+		}
+	}
+
+	return sidesList
+}
+
 interface RpgPanelProps {
 	editor: Editor
 	store: TLStore
@@ -338,7 +357,7 @@ export function RpgPanel({
 				result.modifier === 0
 					? ''
 					: ` ${result.modifier >= 0 ? '+' : ''}${result.modifier} modificador`
-			const text = `${playerName} lanzó${label ? ` ${label}` : ''} (${expression}): [${result.dice.join(', ')}]${modifierText} = ${result.total}`
+			const text = `${playerName} lanzó${label ? ` ${label}` : ''} (${expression}): [${result.dice.map((die) => die.value).join(', ')}]${modifierText} = ${result.total}`
 			save({ ...addHistory(campaign, text), lastRoll })
 		} catch (error) {
 			alert(error instanceof Error ? error.message : 'No se pudo lanzar el dado')
@@ -644,6 +663,11 @@ export function RpgPanel({
 		setMacroName('')
 	}
 
+	const removeMacro = (id: string) => {
+		if (!campaign) return
+		save({ ...campaign, macros: campaign.macros.filter((macro) => macro.id !== id) })
+	}
+
 	/** Places a translucent fog-of-war rectangle in the current viewport. */
 	const addFog = () => {
 		const bounds = editor.getViewportPageBounds()
@@ -658,6 +682,10 @@ export function RpgPanel({
 		})
 	}
 
+	const parsedSides = diceResult
+		? getSidesFromExpression(diceResult.expression, diceResult.dice.length)
+		: []
+
 	if (!campaign) return null
 
 	return (
@@ -666,11 +694,20 @@ export function RpgPanel({
 				<div className="DiceRollOverlay" role="status" key={diceResult.id}>
 					<div className="DiceRollOverlay-player">{diceResult.player} tira {diceResult.expression}</div>
 					<div className="DiceRollOverlay-dice">
-						{diceResult.dice.map((die, index) => (
-							<span key={index} style={{ animationDelay: `${index * 80}ms` }}>
-								{die}
-							</span>
-						))}
+						{diceResult.dice.map((die, index) => {
+							const value = typeof die === 'number' ? die : die.value
+							const sides = typeof die === 'number' ? parsedSides[index] : die.sides
+							return (
+								<span
+									key={index}
+									className={sides ? `die-shape die-d${sides}` : undefined}
+									data-sides={sides}
+									style={{ animationDelay: `${index * 80}ms` }}
+								>
+									{value}
+								</span>
+							)
+						})}
 						{diceResult.modifier !== 0 && (
 							<span className="DiceRollOverlay-modifier">
 								{diceResult.modifier >= 0 ? '+' : ''}
@@ -696,14 +733,14 @@ export function RpgPanel({
 							−
 						</button>
 					</header>
-
+					{/* Cambiar tu nombre de jugador */}
 			<CollapsibleSection title="Jugador">
 				<label>
 					Jugador
 					<input value={playerName} onChange={(event) => setPlayerName(event.target.value)} />
 				</label>
 			</CollapsibleSection>
-
+					{/* Bloque sección de dados */}
 			<CollapsibleSection title="Dados">
 				<div className="RpgRow">
 					<input
@@ -723,20 +760,32 @@ export function RpgPanel({
 					))}
 				</div>
 			</CollapsibleSection>
-
+					{/* Bloque sección de macros */}
 			<CollapsibleSection title="Macros">
 				<div className="MacroList">
+					{/* Macros ya guardados */}
 					{campaign.macros.map((macro) => (
-						<button
-							key={macro.id}
-							onClick={() => roll(macro.expression, macro.name)}
-							title={macro.expression}
-						>
-							⚔ {macro.name}
-						</button>
+						<div className="MacroItem" key={macro.id}>
+							<button
+								className="MacroRoll"
+								onClick={() => roll(macro.expression, macro.name)}
+								title={macro.expression}
+							>
+								⚔ {macro.name}
+							</button>
+							<button
+								className="MacroDelete"
+								onClick={() => removeMacro(macro.id)}
+								aria-label={`Eliminar macro ${macro.name}`}
+								title={`Eliminar macro ${macro.name}`}
+							>
+								×
+							</button>
+						</div>
 					))}
 				</div>
 				<div className="RpgGrid">
+					{/* Añadir nueva macro */}
 					<input
 						value={macroName}
 						onChange={(event) => setMacroName(event.target.value)}
@@ -750,7 +799,7 @@ export function RpgPanel({
 					<button onClick={addMacro}>Añadir macro</button>
 				</div>
 			</CollapsibleSection>
-
+					{/* Bloque sección de iniciativa */}
 			<CollapsibleSection title="Iniciativa">
 				<div className="RpgRow">
 					<input
