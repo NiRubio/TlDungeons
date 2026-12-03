@@ -1,6 +1,6 @@
 import { HTMLContainer, Rectangle2d, ShapeUtil } from 'tldraw'
 import type { TLShape } from 'tldraw'
-import { rpgConditionShapeProps } from './rpgConditionShapeSchema'
+import { rpgConditionShapeProps } from '../shared/rpgConditionShapeSchema'
 
 export type RpgConditionShape = TLShape<'rpg_condition'>
 
@@ -40,10 +40,19 @@ export class RpgConditionShapeUtil extends ShapeUtil<RpgConditionShape> {
 						fontSize: 14,
 						fontWeight: 700,
 						textShadow: '0 1px 3px rgba(0, 0, 0, 0.9)',
-						whiteSpace: 'nowrap',
 					}}
 				>
-					{shape.props.text}
+					<span
+						title={shape.props.text}
+						style={{
+							width: '100%',
+							overflow: 'hidden',
+							textOverflow: 'ellipsis',
+							whiteSpace: 'nowrap',
+						}}
+					>
+						{shape.props.text}
+					</span>
 				</div>
 			</HTMLContainer>
 		)

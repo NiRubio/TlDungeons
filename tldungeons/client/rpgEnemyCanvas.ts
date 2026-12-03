@@ -5,7 +5,7 @@ import {
 	getHashForString,
 	toRichText,
 } from 'tldraw'
-import { RpgEnemy } from './rpgData'
+import { RpgEnemy } from '../shared/rpgData'
 
 export const CA_IMAGE_SRC = '/images/CA.png'
 const CA_IMAGE_ASSET_ID = AssetRecordType.createId(getHashForString(CA_IMAGE_SRC))

@@ -26,7 +26,10 @@
 	},
 	"include": [
 		"client",
+		"shared",
 		"worker",
-		"vite.config.ts"
+		"tests",
+		"vite.config.ts",
+		"vitest.config.ts"
 	]
 }

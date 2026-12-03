@@ -12,8 +12,8 @@ import {
 } from '@tldraw/tlschema'
 import { DurableObject } from 'cloudflare:workers'
 import { AutoRouter, error, IRequest } from 'itty-router'
-import { rpgConditionShapeSchema } from '../client/rpgConditionShapeSchema'
-import { rpgCampaignRecordConfig } from '../client/rpgData'
+import { rpgConditionShapeSchema } from '../shared/rpgConditionShapeSchema'
+import { rpgCampaignRecordConfig } from '../shared/rpgData'
 
 // add custom shapes and bindings here if needed:
 const schema = createTLSchema({

@@ -6,7 +6,7 @@ import {
 	RpgMacro,
 	RpgMacroType,
 	RpgSpellSaveSuccess,
-} from './rpgData'
+} from '../shared/rpgData'
 import { CollapsibleSection } from './CollapsibleSection'
 
 export interface RpgMacroEditorState {

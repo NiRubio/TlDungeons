@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react'
-import type { DragEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TLStore } from 'tldraw'
 import { DefaultToolbar, DefaultToolbarContent } from 'tldraw'
 import {
 	getFavoriteMacros,
 	RPG_CAMPAIGN_ID,
 	RPG_MACRO_TYPES,
+	reorderFavoriteMacroIds,
 	RpgCampaignRecord,
-} from './rpgData'
+} from '../shared/rpgData'
 
 interface RpgQuickToolbarProps {
 	store: TLStore | undefined
@@ -17,6 +17,7 @@ export function RpgQuickToolbar({ store }: RpgQuickToolbarProps) {
 	const [campaign, setCampaign] = useState<RpgCampaignRecord | null>(null)
 	const [favoritesOpen, setFavoritesOpen] = useState(false)
 	const [draggedMacroId, setDraggedMacroId] = useState<string | null>(null)
+	const draggedMacroIdRef = useRef<string | null>(null)
 
 	useEffect(() => {
 		if (!store) {
@@ -35,22 +36,60 @@ export function RpgQuickToolbar({ store }: RpgQuickToolbarProps) {
 		window.dispatchEvent(new CustomEvent('rpg:run-macro', { detail: { macroId: id } }))
 	const favorites = campaign ? getFavoriteMacros(campaign.macros) : []
 
-	const reorderFavorites = (event: DragEvent<HTMLButtonElement>, targetId: string) => {
-		event.preventDefault()
-		const sourceId = event.dataTransfer.getData('text/plain') || draggedMacroId
-		if (!sourceId || sourceId === targetId) return
-		const sourceIndex = favorites.findIndex((macro) => macro.id === sourceId)
-		const targetIndex = favorites.findIndex((macro) => macro.id === targetId)
-		if (sourceIndex < 0 || targetIndex < 0) return
+	const favoritesRef = useRef(favorites)
+	favoritesRef.current = favorites
 
-		const orderedIds = favorites.map((macro) => macro.id)
-		orderedIds.splice(sourceIndex, 1)
-		orderedIds.splice(targetIndex, 0, sourceId)
-		window.dispatchEvent(
-			new CustomEvent('rpg:reorder-favorites', { detail: { macroIds: orderedIds } })
-		)
-		setDraggedMacroId(null)
-	}
+	useEffect(() => {
+		const getFavoriteItem = (target: EventTarget | null) =>
+			target instanceof Element
+				? target.closest<HTMLElement>('[data-rpg-favorite-id]')
+				: null
+
+		const handleDragOver = (event: globalThis.DragEvent) => {
+			if (!getFavoriteItem(event.target)) return
+			event.preventDefault()
+			if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+		}
+
+		const handleDrop = (event: globalThis.DragEvent) => {
+			const targetItem = getFavoriteItem(event.target)
+			const targetId = targetItem?.dataset.rpgFavoriteId
+			const sourceId =
+				event.dataTransfer?.getData('text/plain') || draggedMacroIdRef.current
+			if (!targetId || !sourceId) return
+
+			const targetBounds = targetItem.getBoundingClientRect()
+			const orderedIds = reorderFavoriteMacroIds(
+				favoritesRef.current.map((macro) => macro.id),
+				sourceId,
+				targetId,
+				event.clientY >= targetBounds.top + targetBounds.height / 2
+			)
+			if (!orderedIds) return
+
+			event.preventDefault()
+			event.stopPropagation()
+			window.dispatchEvent(
+				new CustomEvent('rpg:reorder-favorites', { detail: { macroIds: orderedIds } })
+			)
+			draggedMacroIdRef.current = null
+			setDraggedMacroId(null)
+		}
+
+		const handleDragEnd = () => {
+			draggedMacroIdRef.current = null
+			setDraggedMacroId(null)
+		}
+
+		document.addEventListener('dragover', handleDragOver, true)
+		document.addEventListener('drop', handleDrop, true)
+		document.addEventListener('dragend', handleDragEnd, true)
+		return () => {
+			document.removeEventListener('dragover', handleDragOver, true)
+			document.removeEventListener('drop', handleDrop, true)
+			document.removeEventListener('dragend', handleDragEnd, true)
+		}
+	}, [])
 
 	return (
 		<>
@@ -87,6 +126,7 @@ export function RpgQuickToolbar({ store }: RpgQuickToolbarProps) {
 										type="button"
 										role="menuitem"
 										draggable
+										data-rpg-favorite-id={macro.id}
 										data-dragging={draggedMacroId === macro.id}
 										title={`${macro.name}${shortcut ? ` · ${shortcut}` : ''} · Arrastra para reordenar`}
 										aria-keyshortcuts={shortcut ?? undefined}
@@ -97,11 +137,9 @@ export function RpgQuickToolbar({ store }: RpgQuickToolbarProps) {
 										onDragStart={(event) => {
 											event.dataTransfer.effectAllowed = 'move'
 											event.dataTransfer.setData('text/plain', macro.id)
+											draggedMacroIdRef.current = macro.id
 											setDraggedMacroId(macro.id)
 										}}
-										onDragOver={(event) => event.preventDefault()}
-										onDrop={(event) => reorderFavorites(event, macro.id)}
-										onDragEnd={() => setDraggedMacroId(null)}
 									>
 										<span className="RpgFavoriteDragHandle" aria-hidden="true">
 											⠿

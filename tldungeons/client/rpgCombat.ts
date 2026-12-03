@@ -5,8 +5,48 @@ import {
 	RpgCharacter,
 	RpgCondition,
 	RpgEnemy,
+	RpgAction,
+	RpgMacro,
 	RpgRoll,
-} from './rpgData'
+	rollCampaignExpression,
+} from '../shared/rpgData'
+
+export function addHistory(campaign: RpgCampaignRecord, text: string): RpgCampaignRecord {
+	const action: RpgAction = {
+		id: createId('action'),
+		time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+		text,
+	}
+	return { ...campaign, history: [action, ...campaign.history].slice(0, 100) }
+}
+
+export function rollAttackOutsideCombat(
+	campaign: RpgCampaignRecord,
+	macro: RpgMacro,
+	playerName: string
+): RpgCampaignRecord {
+	let next = rollCampaignExpression(
+		campaign,
+		macro.expression,
+		playerName,
+		`${macro.name} · ataque fuera de combate`
+	)
+	const attackTotal = next.lastRoll?.total ?? 0
+	let damageText = ''
+	if (macro.damageExpression) {
+		next = rollCampaignExpression(
+			next,
+			macro.damageExpression,
+			playerName,
+			`${macro.name} · daño potencial`
+		)
+		damageText = `; daño potencial ${next.lastRoll?.total ?? 0}`
+	}
+	return addHistory(
+		next,
+		`${playerName} lanzó ${macro.name} fuera de combate: ataque ${attackTotal}${damageText}`
+	)
+}
 
 export function getSidesFromExpression(expression: string, diceCount: number): number[] {
 	const sidesList: number[] = []
@@ -48,10 +88,11 @@ export function getCombatTarget(
 }
 
 export function getSavingThrowBonus(target: RpgEnemy | RpgCharacter, ability: RpgAbility): number {
-	return (
-		target.savingThrows?.[ability] ??
-		getAbilityModifier(target.abilityScores?.[ability] ?? 10)
-	)
+	const savingThrow = target.savingThrows?.[ability]
+	if (savingThrow !== undefined) return savingThrow
+	return 'playerName' in target
+		? getAbilityModifier(target.abilityScores[ability])
+		: 0
 }
 
 export function updateTargetHitPoints(

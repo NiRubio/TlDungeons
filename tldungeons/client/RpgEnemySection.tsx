@@ -1,6 +1,6 @@
 import { CollapsibleSection } from './CollapsibleSection'
 import { CA_IMAGE_SRC } from './rpgEnemyCanvas'
-import { RpgEnemy, RpgCondition } from './rpgData'
+import { RPG_ABILITIES, RpgAbility, RpgEnemy, RpgCondition } from '../shared/rpgData'
 
 interface RpgEnemySectionProps {
 	enemies: RpgEnemy[]
@@ -15,6 +15,7 @@ interface RpgEnemySectionProps {
 	onAdd: () => void
 	onSetImage: (enemy: RpgEnemy, file: File) => void
 	onChangeHp: (id: string, amount: number) => void
+	onChangeSavingThrow: (enemyId: string, ability: RpgAbility, bonus: number | undefined) => void
 	onRemoveCondition: (enemyId: string, condition: RpgCondition) => void
 	onRemove: (enemy: RpgEnemy) => void
 }
@@ -32,6 +33,7 @@ export function RpgEnemySection({
 	onAdd,
 	onSetImage,
 	onChangeHp,
+	onChangeSavingThrow,
 	onRemoveCondition,
 	onRemove,
 }: RpgEnemySectionProps) {
@@ -109,6 +111,35 @@ export function RpgEnemySection({
 						</div>
 						<div className="EnemyTitle">
 							<strong>{enemy.name}</strong>
+						</div>
+						<div className="RpgCharacterStats RpgEnemySaves">
+							{RPG_ABILITIES.map((ability) => (
+								<label key={ability.value}>
+									<span>{ability.label}</span>
+									<input
+										key={`${enemy.id}-${ability.value}-${enemy.savingThrows?.[ability.value] ?? ''}`}
+										type="text"
+										inputMode="decimal"
+										defaultValue={enemy.savingThrows?.[ability.value]?.toString() ?? ''}
+										aria-label={`${enemy.name}: bonificador de salvación ${ability.label}`}
+										placeholder="+0"
+										title="Bonificador de salvación; vacío = +0"
+										onBlur={(event) => {
+											const value = event.currentTarget.value.trim()
+											if (!value) {
+												onChangeSavingThrow(enemy.id, ability.value, undefined)
+												return
+											}
+											if (/^[+-]?\d+$/.test(value) && Number.isSafeInteger(Number(value))) {
+												onChangeSavingThrow(enemy.id, ability.value, Number(value))
+												return
+											}
+											event.currentTarget.value =
+												enemy.savingThrows?.[ability.value]?.toString() ?? ''
+										}}
+									/>
+								</label>
+							))}
 						</div>
 						{enemy.effects?.length ? (
 							<div className="RpgConditions">

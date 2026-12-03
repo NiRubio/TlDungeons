@@ -1,8 +1,14 @@
 import { Navigate } from 'react-router-dom'
-import { uniqueId } from 'tldraw'
 import { getLocalStorageItem, setLocalStorageItem } from '../localStorage'
 
-const myLocalRoomId = getLocalStorageItem('my-local-room-id') ?? 'test-room-' + uniqueId()
+function createLocalRoomId() {
+	const id =
+		globalThis.crypto?.randomUUID?.() ??
+		`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+	return `test-room-${id}`
+}
+
+const myLocalRoomId = getLocalStorageItem('my-local-room-id') ?? createLocalRoomId()
 setLocalStorageItem('my-local-room-id', myLocalRoomId)
 
 export function Root() {

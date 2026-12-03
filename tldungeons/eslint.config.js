@@ -54,6 +54,12 @@ export default tseslint.config(
 		},
 	},
 	{
+		files: ['client/main.tsx'],
+		rules: {
+			'react-refresh/only-export-components': 'off',
+		},
+	},
+	{
 		files: ['worker/**/*.{ts,tsx}'],
 		languageOptions: {
 			globals: { ...globals.worker, ...globals.serviceworker },

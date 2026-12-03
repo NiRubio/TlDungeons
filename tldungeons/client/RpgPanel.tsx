@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Editor, TLEventInfo, TLRecord, TLStore } from 'tldraw'
 import {
 	createShapeId,
@@ -9,7 +9,6 @@ import {
 import {
 	createId,
 	getFavoriteMacros,
-	RpgAction,
 	RpgAbility,
 	RpgCampaignRecord,
 	RpgCharacter,
@@ -21,8 +20,7 @@ import {
 	RpgMacroType,
 	RpgRoll,
 	RpgSpellSaveSuccess,
-	rollCampaignExpression,
-} from './rpgData'
+} from '../shared/rpgData'
 import { CollapsibleSection } from './CollapsibleSection'
 import { RpgCharacterSection } from './RpgCharacterSection'
 import { RpgEnemySection } from './RpgEnemySection'
@@ -30,17 +28,9 @@ import { RpgMacroSection } from './RpgMacroSection'
 import type { RpgMacroEditorState } from './RpgMacroSection'
 import { RpgPanelOverlays } from './RpgPanelOverlays'
 import {
-	addCombatFeedback,
-	addTargetCondition,
-	doubleDamageDice,
-	formatModifier,
-	getCombatTarget,
-	getSavingThrowBonus,
-	isNaturalRoll,
-	removeTargetCondition,
-	replaceLatestHistoryText,
+	addHistory,
 	RpgCombatTargetType,
-	updateTargetHitPoints,
+	removeTargetCondition,
 } from './rpgCombat'
 import {
 	createEnemyCanvasOverlayShapes,
@@ -50,6 +40,9 @@ import {
 	syncEnemyCanvasOverlayShapes,
 } from './rpgEnemyCanvas'
 import { useRpgCanvasSync } from './useRpgCanvasSync'
+import { useRpgCombatActions } from './useRpgCombatActions'
+import { MAX_IMAGE_UPLOAD_BYTES } from '../shared/uploadPolicy'
+import { getRpgModifierAction, getRpgSheetAction } from './rpgSheetActions'
 
 interface RpgPanelProps {
 	editor: Editor
@@ -58,6 +51,49 @@ interface RpgPanelProps {
 	onClipboardPasteHandlerChange: (
 		handler: NonNullable<Editor['options']['onClipboardPasteRaw']> | null
 	) => void
+}
+
+function getCompactHistoryText(text: string) {
+	const rollMatch = text.match(/^(.+?) lanzó(?: (.+?))? \(([^)]+)\): \[([^\]]*)\](.*) = ([+-]?\d+)$/)
+	if (rollMatch) {
+		const [, , label, expression, dice, , total] = rollMatch
+		return {
+			title: label?.trim() || expression,
+			detail: `${expression} · ${dice} → ${total}`,
+		}
+	}
+	return { title: text.replace(/^.+? lanzó /, ''), detail: '' }
+}
+
+function getSelectedCombatTarget(editor: Editor, campaign: RpgCampaignRecord) {
+	const selectedShapeIds = new Set<string>()
+	const selectedEnemyIds = new Set<string>()
+	for (const shape of editor.getSelectedShapes()) {
+		for (const selectedShape of [shape, ...editor.getShapeAncestors(shape)]) {
+			selectedShapeIds.add(selectedShape.id)
+			const enemyId = selectedShape.meta.rpgEnemyId
+			if (typeof enemyId === 'string') selectedEnemyIds.add(enemyId)
+		}
+	}
+
+	const enemy = campaign.enemies.find((item) => {
+		const shapeIds = [
+			item.canvasShapeId,
+			item.canvasGroupId,
+			item.canvasImageShapeId,
+			...Object.values(getEnemyCanvasOverlayIds(item)),
+		]
+		return (
+			selectedEnemyIds.has(item.id) ||
+			shapeIds.some((shapeId) => shapeId !== undefined && selectedShapeIds.has(shapeId))
+		)
+	})
+	if (enemy) return { type: 'enemy' as const, id: enemy.id }
+
+	const character = campaign.characters?.find((item) =>
+		selectedShapeIds.has(item.canvasShapeId)
+	)
+	return character ? { type: 'character' as const, id: character.id } : undefined
 }
 
 /** Renders the room's synchronized RPG controls and keeps enemy tokens in sync with the board. */
@@ -107,15 +143,29 @@ export function RpgPanel({
 	const [macroConditionName, setMacroConditionName] = useState('')
 	const [macroConditionColor, setMacroConditionColor] = useState('#d97706')
 	const [historyOpen, setHistoryOpen] = useState(true)
+	const [historyPosition, setHistoryPosition] = useState<{ x: number; y: number } | null>(() => {
+		try {
+			const saved = sessionStorage.getItem('rpg-history-position')
+			if (!saved) return null
+			const parsed = JSON.parse(saved) as { x?: number; y?: number }
+			if (typeof parsed.x !== 'number' || typeof parsed.y !== 'number') return null
+			return { x: parsed.x, y: parsed.y }
+		} catch {
+			return null
+		}
+	})
+	const historyDragRef = useRef<{
+		offsetX: number
+		offsetY: number
+		width: number
+		height: number
+	} | null>(null)
 	const [panelOpen, setPanelOpen] = useState(true)
 	const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
 	const [commandSearch, setCommandSearch] = useState('')
 	const [diceResult, setDiceResult] = useState<RpgRoll | null>(null)
 	const [pendingMacroId, setPendingMacroId] = useState<string | null>(null)
 	const [targetFocusMessage, setTargetFocusMessage] = useState('')
-	const resolveMacroAgainstTargetRef = useRef<
-		(macroId: string, targetType: RpgCombatTargetType, targetId: string) => void
-	>(() => {})
 	const [imageBusy, setImageBusy] = useState<string | null>(null)
 	const [imageError, setImageError] = useState<string | null>(null)
 	const campaignInitialized = useRef(false)
@@ -170,270 +220,113 @@ export function RpgPanel({
 	}, [campaign?.lastRoll])
 
 	/** Persists a complete campaign record to the room's synchronized document store. */
-	const save = (next: RpgCampaignRecord) => {
-		campaignRef.current = next
-		store.put([next as unknown as TLRecord])
-		setCampaign(next)
-	}
+	const save = useCallback(
+		(next: RpgCampaignRecord) => {
+			campaignRef.current = next
+			store.put([next as unknown as TLRecord])
+			setCampaign(next)
+		},
+		[store]
+	)
 
-	/** Prepends an event to the campaign log and limits the retained history to 100 entries. */
-	const addHistory = (campaignValue: RpgCampaignRecord, text: string) => {
-		const action: RpgAction = {
-			id: createId('action'),
-			time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-			text,
-		}
-		return { ...campaignValue, history: [action, ...campaignValue.history].slice(0, 100) }
-	}
+	const {
+		executeAttackWithoutTarget,
+		executeMacro,
+		resolveMacroAgainstTargetRef,
+		roll,
+	} = useRpgCombatActions({
+		editor,
+		campaignRef,
+		playerName,
+		save,
+		setCommandPaletteOpen,
+		setPendingMacroId,
+		setTargetFocusMessage,
+	})
 
-	/** Rolls an expression, records its result, and publishes it for the on-board animation. */
-	const roll = (expression: string, label?: string) => {
-		if (!campaign) return
-		try {
-			save(rollCampaignExpression(campaign, expression, playerName, label))
-		} catch (error) {
-			alert(error instanceof Error ? error.message : 'No se pudo lanzar el dado')
-		}
-	}
+	useEffect(() => {
+		const handleSheetRoll = (info: TLEventInfo) => {
+			if (
+				info.type !== 'pointer' ||
+				info.name !== 'pointer_down' ||
+				info.button !== 0 ||
+				pendingMacroId ||
+				editor.getEditingShapeId()
+			) {
+				return
+			}
 
-	const resolveSavingThrow = (macro: RpgMacro) => {
-		const currentCampaign = campaignRef.current
-		if (!currentCampaign) return
-		const character = currentCampaign.characters?.find(
-			(item) => item.playerName.trim().toLocaleLowerCase() === playerName.trim().toLocaleLowerCase()
-		)
-		if (!character) {
-			alert('Vincula tu personaje a un token para usar macros de salvación.')
-			return
-		}
-		const ability = macro.saveAbility ?? 'dex'
-		const bonus = getSavingThrowBonus(character, ability)
-		try {
-			let next = rollCampaignExpression(
-				currentCampaign,
-				`1d20${formatModifier(bonus)}`,
-				playerName,
-				`${macro.name} · salvación ${ability.toUpperCase()}`
-			)
-			next = replaceLatestHistoryText(
-				next,
-				`${playerName} lanzó ${macro.name}: salvación ${ability.toUpperCase()} ${formatModifier(bonus)} = ${next.lastRoll?.total ?? 0}`
-			)
-			save(next)
-		} catch (error) {
-			alert(error instanceof Error ? error.message : 'No se pudo resolver la salvación')
-		}
-	}
+			const pagePoint = editor.screenToPage(info.point)
+			const shape =
+				info.target === 'shape'
+					? info.shape
+					: editor.getShapeAtPoint(pagePoint, { hitInside: true, hitLocked: true })
+			if (!shape || shape.type !== 'text') return
 
-	const executeMacro = (macro: RpgMacro) => {
-		setCommandPaletteOpen(false)
-		const macroType = macro.type ?? 'utility'
-		if (macroType === 'utility') {
-			roll(macro.expression, macro.name)
-			return
-		}
-		if (macroType === 'save') {
-			resolveSavingThrow(macro)
-			return
-		}
-		setTargetFocusMessage('')
-		setPendingMacroId(macro.id)
-	}
-
-	const createConditionOverlay = (
-		target: RpgEnemy | RpgCharacter,
-		condition: Omit<RpgCondition, 'id' | 'canvasShapeId'>,
-		index: number,
-		conditionId: string
-	): string | undefined => {
-		const token = editor.getShape(target.canvasShapeId as never)
-		if (!token) return undefined
-		const bounds = editor.getShapePageBounds(token)
-		if (!bounds) return undefined
-		const width = Math.max(80, Math.min(280, condition.name.length * 9 + 16))
-		const id = createShapeId(uniqueId())
-		editor.createShape({
-			id: id as never,
-			type: 'rpg_condition',
-			x: bounds.x + (bounds.w - width) / 2,
-			y: bounds.y - (index + 1) * 26,
-			isLocked: true,
-			props: { w: width, h: 24, text: condition.name, color: condition.color },
-			meta: { rpgConditionId: conditionId },
-		})
-		return id
-	}
-
-	const resolveMacroAgainstTarget = (
-		macroId: string,
-		targetType: RpgCombatTargetType,
-		targetId: string
-	) => {
-		const currentCampaign = campaignRef.current
-		if (!currentCampaign) return
-		const macro = currentCampaign.macros.find((item) => item.id === macroId)
-		const target = getCombatTarget(currentCampaign, targetType, targetId)
-		if (!macro || !target) return
-
-		try {
-			const macroType = macro.type ?? 'utility'
-			if (macroType === 'attack') {
-				let next = rollCampaignExpression(
-					currentCampaign,
-					macro.expression,
-					playerName,
-					`${macro.name} · ataque`
-				)
-				const attackRoll = next.lastRoll
-				const attackTotal = attackRoll?.total ?? 0
-				const critical = attackRoll ? isNaturalRoll(attackRoll, 20) : false
-				const naturalOne = attackRoll ? isNaturalRoll(attackRoll, 1) : false
-				if (naturalOne || (!critical && attackTotal < target.ac)) {
-					next = replaceLatestHistoryText(
-						next,
-						`${playerName} lanzó ${macro.name} contra ${target.name}: falla (${attackTotal} contra CA ${target.ac})`
-					)
-					next = addCombatFeedback(next, 'miss', target.name)
-					save(next)
-					setPendingMacroId(null)
-					return
+			const text = editor.getShapeUtil(shape).getText(shape)
+			if (!text) return
+			const campaign = campaignRef.current
+			if (!campaign) return
+			let action = getRpgSheetAction(text, campaign.macros)
+			if (!action && /^[+-]\s*\d+$/.test(text.trim())) {
+				const clickedBounds = editor.getShapePageBounds(shape)
+				if (clickedBounds) {
+					const nearbyLabels: { text: string; distance: number }[] = []
+					for (const candidate of editor.getCurrentPageShapes()) {
+						if (candidate.id === shape.id || candidate.type !== 'text') continue
+						const candidateText = editor.getShapeUtil(candidate).getText(candidate)
+						const bounds = editor.getShapePageBounds(candidate)
+						if (!candidateText || !bounds) continue
+						const horizontalGap = Math.max(
+							0,
+							clickedBounds.x - (bounds.x + bounds.w),
+							bounds.x - (clickedBounds.x + clickedBounds.w)
+						)
+						const verticalGap = Math.max(
+							0,
+							clickedBounds.y - (bounds.y + bounds.h),
+							bounds.y - (clickedBounds.y + clickedBounds.h)
+						)
+						if (horizontalGap > 180 || verticalGap > 30) continue
+						nearbyLabels.push({
+							text: candidateText,
+							distance: Math.hypot(horizontalGap, verticalGap),
+						})
+					}
+					nearbyLabels.sort((a, b) => a.distance - b.distance)
+					for (const nearby of nearbyLabels) {
+						action = getRpgSheetAction(text, campaign.macros, nearby.text)
+						if (action) break
+					}
 				}
-				if (!macro.damageExpression) {
-					next = replaceLatestHistoryText(
-						next,
-						`${playerName} lanzó ${macro.name} contra ${target.name}: ${critical ? 'impacto crítico' : 'impacta'} (${attackTotal} contra CA ${target.ac})`
-					)
-					next = addCombatFeedback(next, critical ? 'critical' : 'hit', target.name)
-					save(next)
-					setPendingMacroId(null)
-					return
-				}
-				const damageExpression = critical
-					? doubleDamageDice(macro.damageExpression)
-					: macro.damageExpression
-				next = rollCampaignExpression(
-					next,
-					damageExpression,
-					playerName,
-					`${macro.name} · ${critical ? 'daño crítico' : 'daño'}`
-				)
-				const rawDamage = Math.max(0, next.lastRoll?.total ?? 0)
-				const hpUpdate = updateTargetHitPoints(next, targetType, targetId, rawDamage)
-				if (!hpUpdate) return
-				next = addCombatFeedback(
-					hpUpdate.campaign,
-					hpUpdate.hp === 0 ? 'death' : critical ? 'critical' : 'hit',
-					target.name
-				)
-				next = addHistory(
-					next,
-					`${playerName} lanzó ${macro.name} contra ${target.name}: ${critical ? 'impacto crítico' : 'impacta'} (${attackTotal} contra CA ${target.ac}) e inflige ${target.hp - hpUpdate.hp} de daño; queda a ${hpUpdate.hp}/${hpUpdate.maxHp} HP`
-				)
-				save(next)
-				setPendingMacroId(null)
+			}
+			action ??= getRpgModifierAction(text)
+			if (!action) return
+
+			if (action.type === 'roll') {
+				roll(action.expression, action.label)
 				return
 			}
 
-			if (macroType === 'damage') {
-				let next = rollCampaignExpression(
-					currentCampaign,
-					macro.expression,
-					playerName,
-					`${macro.name} · daño`
-				)
-				const rawDamage = Math.max(0, next.lastRoll?.total ?? 0)
-				const hpUpdate = updateTargetHitPoints(next, targetType, targetId, rawDamage)
-				if (!hpUpdate) return
-				if (hpUpdate.hp === 0) next = addCombatFeedback(hpUpdate.campaign, 'death', target.name)
-				else next = hpUpdate.campaign
-				next = addHistory(
-					next,
-					`${playerName} lanzó ${macro.name} contra ${target.name}: inflige ${target.hp - hpUpdate.hp} de daño; queda a ${hpUpdate.hp}/${hpUpdate.maxHp} HP`
-				)
-				save(next)
-				setPendingMacroId(null)
-				return
+			const target = getSelectedCombatTarget(editor, campaign)
+			if (target) {
+				resolveMacroAgainstTargetRef.current(action.macro.id, target.type, target.id)
+			} else {
+				executeAttackWithoutTarget(action.macro)
 			}
-
-			const ability = macro.saveAbility ?? 'dex'
-			const saveBonus = getSavingThrowBonus(target, ability)
-			const saveExpression = `1d20${formatModifier(saveBonus)}`
-			let next = rollCampaignExpression(
-				currentCampaign,
-				saveExpression,
-				playerName,
-				`${macro.name} · salvación ${ability.toUpperCase()}`
-			)
-			const saveTotal = next.lastRoll?.total ?? 0
-			const dc = macro.dc
-			if (macroType === 'save') {
-				const resultText = dc
-					? `${playerName} lanzó ${macro.name} para ${target.name}: obtiene ${saveTotal} en salvación ${ability.toUpperCase()}${saveBonus >= 0 ? ` (+${saveBonus})` : ` (${saveBonus})`}${saveTotal >= dc ? ` y supera la CD ${dc}` : ` y falla la CD ${dc}`}`
-					: `${playerName} lanzó ${macro.name} para ${target.name}: obtiene ${saveTotal} en salvación ${ability.toUpperCase()}`
-				next = replaceLatestHistoryText(next, resultText)
-				save(next)
-				setPendingMacroId(null)
-				return
-			}
-
-			const saveSuccess = macro.saveSuccess ?? 'half_damage'
-			const saveSucceeded = saveTotal >= (dc ?? 10)
-			if (saveSucceeded && saveSuccess === 'none') {
-				next = addHistory(
-					next,
-					`${playerName} lanzó ${macro.name} contra ${target.name}: supera la CD ${dc ?? 10}; no recibe daño ni condición`
-				)
-				save(next)
-				setPendingMacroId(null)
-				return
-			}
-
-			const damageExpression = macro.damageExpression ?? macro.expression
-			next = rollCampaignExpression(
-				next,
-				damageExpression,
-				playerName,
-				`${macro.name} · daño`
-			)
-			const rolledDamage = Math.max(0, next.lastRoll?.total ?? 0)
-			const damage = saveSucceeded && saveSuccess === 'half_damage'
-				? Math.ceil(rolledDamage / 2)
-				: rolledDamage
-			const hpUpdate = updateTargetHitPoints(next, targetType, targetId, damage)
-			if (!hpUpdate) return
-			next =
-				hpUpdate.hp === 0
-					? addCombatFeedback(hpUpdate.campaign, 'death', target.name)
-					: hpUpdate.campaign
-			if (!saveSucceeded && macro.conditionOnFailure) {
-				const conditionId = createId('condition')
-				const canvasShapeId = createConditionOverlay(
-					target,
-					macro.conditionOnFailure,
-					target.effects?.length ?? 0,
-					conditionId
-				)
-				next = addTargetCondition(next, targetType, targetId, {
-					...macro.conditionOnFailure,
-					...(canvasShapeId ? { canvasShapeId } : {}),
-				}, conditionId)
-			}
-			const conditionText =
-				!saveSucceeded && macro.conditionOnFailure
-					? ` y aplica ${macro.conditionOnFailure.name}`
-					: ''
-			next = addHistory(
-				next,
-				`${playerName} lanzó ${macro.name} contra ${target.name}: ${saveSucceeded ? 'supera' : 'falla'} la CD ${dc ?? 10}; ${damage} de daño${saveSucceeded && saveSuccess === 'half_damage' ? ' (mitad)' : ''}${conditionText}, queda a ${hpUpdate.hp}/${hpUpdate.maxHp} HP`
-			)
-			save(next)
-			setPendingMacroId(null)
-		} catch (error) {
-			alert(error instanceof Error ? error.message : 'No se pudo resolver la acción')
 		}
-	}
 
-	resolveMacroAgainstTargetRef.current = resolveMacroAgainstTarget
+		editor.on('before-event', handleSheetRoll)
+		return () => {
+			editor.off('before-event', handleSheetRoll)
+		}
+	}, [
+		editor,
+		executeAttackWithoutTarget,
+		pendingMacroId,
+		resolveMacroAgainstTargetRef,
+		roll,
+	])
 
 	useEffect(() => {
 		if (!pendingMacroId) return
@@ -443,21 +336,32 @@ export function RpgPanel({
 		const handleEditorEvent = (info: TLEventInfo) => {
 			if (info.type !== 'pointer' || info.name !== 'pointer_down' || info.button !== 0) return
 
-			const clickedShape =
+			const pagePoint = editor.screenToPage(info.point)
+			const clickedShapes =
 				info.target === 'shape' || info.target === 'handle'
-					? info.shape
-					: info.target === 'selection'
-						? editor.getSelectedShapes()[0]
-						: undefined
-			if (!clickedShape) {
+					? [info.shape]
+					: editor.getShapesAtPoint(pagePoint, { hitInside: true })
+			if (info.target !== 'shape' && info.target !== 'handle') {
+				const topShape = editor.getShapeAtPoint(pagePoint, {
+					hitInside: true,
+					hitLocked: true,
+				})
+				if (topShape && !clickedShapes.some((shape) => shape.id === topShape.id)) {
+					clickedShapes.push(topShape)
+				}
+			}
+			if (clickedShapes.length === 0) {
 				setTargetFocusMessage('Haz clic en un token vinculado a un personaje u objetivo.')
 				return
 			}
 
-			const shapeIds = new Set<string>([
-				clickedShape.id,
-				...editor.getShapeAncestors(clickedShape).map((shape) => shape.id),
-			])
+			const shapeIds = new Set<string>()
+			for (const shape of clickedShapes) {
+				shapeIds.add(shape.id)
+				for (const ancestor of editor.getShapeAncestors(shape)) {
+					shapeIds.add(ancestor.id)
+				}
+			}
 			const currentCampaign = campaignRef.current
 			if (!currentCampaign) return
 			const enemy = currentCampaign.enemies.find(
@@ -486,7 +390,7 @@ export function RpgPanel({
 			editor.off('event', handleEditorEvent)
 			container.classList.remove('rpg-target-selection-mode')
 		}
-	}, [editor, pendingMacroId])
+	}, [editor, pendingMacroId, resolveMacroAgainstTargetRef])
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -563,7 +467,7 @@ export function RpgPanel({
 			window.removeEventListener('rpg:run-macro', handleToolbarMacro)
 			window.removeEventListener('rpg:reorder-favorites', handleFavoriteReorder)
 		}
-	}, [executeMacro])
+	}, [executeMacro, save])
 
 	/** Adds a named participant to the shared initiative order. */
 	const addParticipant = () => {
@@ -580,8 +484,8 @@ export function RpgPanel({
 			return
 		}
 		const selectedShape = editor.getShape(selectedShapeIds[0])
-		if (!selectedShape || selectedShape.type === 'group') {
-			setCharacterError('Selecciona la forma del token, no un grupo.')
+		if (!selectedShape) {
+			setCharacterError('No se pudo encontrar el token seleccionado.')
 			return
 		}
 		const hp = Math.max(1, Number(characterHp) || 1)
@@ -637,8 +541,6 @@ export function RpgPanel({
 			hp,
 			maxHp: hp,
 			ac: Math.max(0, Number(enemyAc) || 0),
-			status: 'Activo',
-			conditions: [],
 		}
 		editor.createShape({
 			id: canvasShapeId,
@@ -683,32 +585,33 @@ export function RpgPanel({
 	}
 
 	/** Uploads an enemy portrait and binds its image shape to the enemy's board token. */
-	const setEnemyImage = async (enemy: RpgEnemy, file: File) => {
-		if (!file.type.startsWith('image/')) {
-			setImageError('El archivo debe ser una imagen.')
-			return
-		}
-		if (file.size > 10 * 1024 * 1024) {
-			setImageError('La imagen no puede superar los 10 MB.')
-			return
-		}
-
-		setImageBusy(enemy.id)
-		setImageError(null)
-		try {
-			const asset = await getAssetInfo(editor, file)
-			if (!asset || asset.type !== 'image') {
-				throw new Error('No se pudo leer el archivo de imagen.')
+	const setEnemyImage = useCallback(
+		async (enemy: RpgEnemy, file: File) => {
+			if (!file.type.startsWith('image/')) {
+				setImageError('El archivo debe ser una imagen.')
+				return
 			}
-			const upload = await editor.uploadAsset(asset, file)
-			asset.props.src = upload.src
-			if (upload.meta) asset.meta = { ...asset.meta, ...upload.meta }
-
-			const latestCampaign = store.get(CAMPAIGN_ID as never) as RpgCampaignRecord | undefined
-			const latestEnemy = latestCampaign?.enemies.find((item) => item.id === enemy.id)
-			if (!latestCampaign || !latestEnemy) {
-				throw new Error('El enemigo ya no está disponible en esta sala.')
+			if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+				setImageError('La imagen no puede superar los 10 MB.')
+				return
 			}
+
+			setImageBusy(enemy.id)
+			setImageError(null)
+			try {
+				const asset = await getAssetInfo(editor, file)
+				if (!asset || asset.type !== 'image') {
+					throw new Error('No se pudo leer el archivo de imagen.')
+				}
+				const upload = await editor.uploadAsset(asset, file)
+				asset.props.src = upload.src
+				if (upload.meta) asset.meta = { ...asset.meta, ...upload.meta }
+
+				const latestCampaign = store.get(CAMPAIGN_ID as never) as RpgCampaignRecord | undefined
+				const latestEnemy = latestCampaign?.enemies.find((item) => item.id === enemy.id)
+				if (!latestCampaign || !latestEnemy) {
+					throw new Error('El enemigo ya no está disponible en esta sala.')
+				}
 			const token = latestEnemy.canvasShapeId
 				? editor.getCurrentPageShapes().find((shape) => shape.id === latestEnemy.canvasShapeId)
 				: null
@@ -803,25 +706,27 @@ export function RpgPanel({
 					meta: { rpgEnemyId: enemy.id },
 				})
 			}
-			save({
-				...latestCampaign,
-				enemies: latestCampaign.enemies.map((item) =>
-					item.id === enemy.id
-						? {
-								...item,
-								imageSrc: upload.src,
-								canvasImageShapeId,
-								canvasGroupId: canvasGroupId ?? item.canvasGroupId,
-							}
-						: item
-				),
-			})
-		} catch (error) {
-			setImageError(error instanceof Error ? error.message : 'No se pudo cargar la imagen.')
-		} finally {
-			setImageBusy(null)
-		}
-	}
+				save({
+					...latestCampaign,
+					enemies: latestCampaign.enemies.map((item) =>
+						item.id === enemy.id
+							? {
+									...item,
+									imageSrc: upload.src,
+									canvasImageShapeId,
+									canvasGroupId: canvasGroupId ?? item.canvasGroupId,
+								}
+							: item
+					),
+				})
+			} catch (error) {
+				setImageError(error instanceof Error ? error.message : 'No se pudo cargar la imagen.')
+			} finally {
+				setImageBusy(null)
+			}
+		},
+		[editor, save, store]
+	)
 
 	useEffect(() => {
 		// Limit image paste interception to selected enemy tokens and their grouped overlay shapes.
@@ -829,16 +734,26 @@ export function RpgPanel({
 			const currentCampaign = campaignRef.current
 			if (!currentCampaign) return undefined
 
-			return editor.getSelectedShapes().reduce<RpgEnemy | undefined>((found, shape) => {
-				if (found) return found
-				const enemyId = shape.meta.rpgEnemyId
-				return currentCampaign.enemies.find(
-					(enemy) =>
-						(typeof enemyId === 'string' && enemy.id === enemyId) ||
-						enemy.canvasShapeId === shape.id ||
-						enemy.canvasImageShapeId === shape.id
-				)
-			}, undefined)
+			const selectedShapeIds = new Set<string>()
+			const selectedEnemyIds = new Set<string>()
+			for (const shape of editor.getSelectedShapes()) {
+				for (const selectedShape of [shape, ...editor.getShapeAncestors(shape)]) {
+					selectedShapeIds.add(selectedShape.id)
+					const enemyId = selectedShape.meta.rpgEnemyId
+					if (typeof enemyId === 'string') selectedEnemyIds.add(enemyId)
+				}
+			}
+
+			return currentCampaign.enemies.find(
+				(enemy) =>
+					selectedEnemyIds.has(enemy.id) ||
+					[
+						enemy.canvasShapeId,
+						enemy.canvasGroupId,
+						enemy.canvasImageShapeId,
+						...Object.values(getEnemyCanvasOverlayIds(enemy)),
+					].some((shapeId) => shapeId !== undefined && selectedShapeIds.has(shapeId))
+			)
 		}
 		/** Routes image clipboard data to the selected enemy instead of creating a loose shape. */
 		const handleRawPaste: NonNullable<Editor['options']['onClipboardPasteRaw']> = (info) => {
@@ -881,7 +796,7 @@ export function RpgPanel({
 		return () => {
 			onClipboardPasteHandlerChange(null)
 		}
-	}, [editor, onClipboardPasteHandlerChange])
+	}, [editor, onClipboardPasteHandlerChange, setEnemyImage])
 
 	/** Applies a bounded HP change and records the damage or healing in campaign history. */
 	const changeEnemyHp = (id: string, amount: number) => {
@@ -901,6 +816,27 @@ export function RpgPanel({
 					: `${enemy.name} recuperó ${amount} HP; queda a ${hp}/${enemy.maxHp} HP`
 			)
 		)
+	}
+
+	const changeEnemySavingThrow = (
+		enemyId: string,
+		ability: RpgAbility,
+		bonus: number | undefined
+	) => {
+		if (!campaign) return
+		save({
+			...campaign,
+			enemies: campaign.enemies.map((enemy) => {
+				if (enemy.id !== enemyId) return enemy
+				const savingThrows = { ...enemy.savingThrows }
+				if (bonus === undefined) {
+					delete savingThrows[ability]
+				} else {
+					savingThrows[ability] = bonus
+				}
+				return { ...enemy, savingThrows }
+			}),
+		})
 	}
 
 	const changeCharacterHp = (id: string, amount: number) => {
@@ -1101,6 +1037,49 @@ export function RpgPanel({
 		})
 	}
 
+	const moveHistoryPanel = useCallback(
+		(event: ReactPointerEvent<HTMLElement>) => {
+			const drag = historyDragRef.current
+			if (!drag) return
+			const next = {
+				x: Math.max(
+					8,
+					Math.min(window.innerWidth - drag.width - 8, event.clientX - drag.offsetX)
+				),
+				y: Math.max(
+					8,
+					Math.min(window.innerHeight - drag.height - 8, event.clientY - drag.offsetY)
+				),
+			}
+			setHistoryPosition(next)
+		},
+		[]
+	)
+	const startHistoryDrag = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+		if ((event.target as HTMLElement).closest('button')) return
+		const panel = event.currentTarget.parentElement
+		if (!panel) return
+		const rect = panel.getBoundingClientRect()
+		historyDragRef.current = {
+			offsetX: event.clientX - rect.left,
+			offsetY: event.clientY - rect.top,
+			width: rect.width,
+			height: rect.height,
+		}
+		event.currentTarget.setPointerCapture(event.pointerId)
+	}, [])
+	const stopHistoryDrag = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+		historyDragRef.current = null
+		if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+			event.currentTarget.releasePointerCapture(event.pointerId)
+		}
+		setHistoryPosition((position) => {
+			if (!position) return null
+			sessionStorage.setItem('rpg-history-position', JSON.stringify(position))
+			return position
+		})
+	}, [])
+
 	if (!campaign) return null
 	const macroEditor: RpgMacroEditorState = {
 		editingId: editingMacroId,
@@ -1174,7 +1153,7 @@ export function RpgPanel({
 					</button>
 				</div>
 				<div className="DiceButtons">
-					{[4, 6, 8, 12, 20, 100].map((sides) => (
+					{[4, 6, 8, 10, 12, 20, 100].map((sides) => (
 						<button key={sides} onClick={() => roll(`1d${sides}`, `d${sides}`)}>
 							d{sides}
 						</button>
@@ -1300,6 +1279,7 @@ export function RpgPanel({
 						onAdd={addEnemy}
 						onSetImage={(enemy, file) => void setEnemyImage(enemy, file)}
 						onChangeHp={changeEnemyHp}
+						onChangeSavingThrow={changeEnemySavingThrow}
 						onRemoveCondition={(enemyId, effect) =>
 							removeCondition('enemy', enemyId, effect)
 						}
@@ -1319,8 +1299,21 @@ export function RpgPanel({
 				</button>
 			)}
 			{panelOpen && (
-				<aside className="RpgHistoryPanel">
-					<header className="RpgHistory-header">
+				<aside
+					className={`RpgHistoryPanel${historyOpen ? '' : ' is-minimized'}`}
+					style={
+						historyPosition
+							? { left: historyPosition.x, top: historyPosition.y, bottom: 'auto' }
+							: undefined
+					}
+				>
+					<header
+						className="RpgHistory-header"
+						onPointerDown={startHistoryDrag}
+						onPointerMove={moveHistoryPanel}
+						onPointerUp={stopHistoryDrag}
+						onPointerCancel={stopHistoryDrag}
+					>
 						<strong>Tiradas</strong>
 						<button
 							onClick={() => setHistoryOpen((open) => !open)}
@@ -1334,12 +1327,28 @@ export function RpgPanel({
 						<div className="RpgHistory-list">
 							{campaign.history
 								.filter((item) => item.text.includes(' lanzó'))
-								.map((item) => (
-									<div key={item.id}>
-										<time>{item.time}</time>
-										<span>{item.text}</span>
-									</div>
-								))}
+								.map((item) => {
+									const compact = getCompactHistoryText(item.text)
+									return (
+										<div className="RpgHistory-entry" key={item.id}>
+											<time>{item.time}</time>
+											<span className="RpgHistory-content">
+												<strong title={item.text}>{compact.title}</strong>
+												{compact.detail && <small>{compact.detail}</small>}
+											</span>
+											{item.repeatable && item.expression && (
+												<button
+													className="RpgHistory-repeat"
+													onClick={() => roll(item.expression!, item.label)}
+													aria-label={`Repetir ${item.label || item.expression}`}
+													title="Repetir"
+												>
+													↻
+												</button>
+											)}
+										</div>
+									)
+								})}
 						</div>
 					)}
 				</aside>

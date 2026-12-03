@@ -1,9 +1,19 @@
 import { TLAssetStore, uniqueId } from 'tldraw'
+import { getUploadSizeLimit } from '../shared/uploadPolicy'
 
 // How does our server handle assets like images and videos?
 export const multiplayerAssetStore: TLAssetStore = {
 	// to upload an asset, we...
 	async upload(_asset, file) {
+		const sizeLimit = getUploadSizeLimit(file.type)
+		if (sizeLimit === undefined) {
+			throw new Error('Solo se permiten imágenes y vídeos.')
+		}
+		if (file.size > sizeLimit) {
+			const limitInMegabytes = Math.floor(sizeLimit / (1024 * 1024))
+			throw new Error(`El archivo no puede superar los ${limitInMegabytes} MB.`)
+		}
+
 		// ...create a unique name & URL...
 		const objectName = `${uniqueId()}-${file.name}`.replace(/[^a-zA-Z0-9.]/g, '-')
 		const url = `/api/uploads/${objectName}`

@@ -1,5 +1,5 @@
 import { getSidesFromExpression } from './rpgCombat'
-import { RPG_MACRO_TYPES, RpgMacro, RpgRoll } from './rpgData'
+import { RPG_MACRO_TYPES, RpgMacro, RpgRoll } from '../shared/rpgData'
 
 interface RpgPanelOverlaysProps {
 	commandPaletteOpen: boolean

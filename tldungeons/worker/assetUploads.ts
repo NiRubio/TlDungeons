@@ -1,4 +1,10 @@
 import { error, IRequest } from 'itty-router'
+import { getUploadSizeLimit } from '../shared/uploadPolicy'
+export {
+	getUploadSizeLimit,
+	MAX_IMAGE_UPLOAD_BYTES,
+	MAX_VIDEO_UPLOAD_BYTES,
+} from '../shared/uploadPolicy'
 
 // assets are stored in the bucket under the /uploads path
 function getAssetObjectName(uploadId: string) {
@@ -14,19 +20,57 @@ declare global {
 // when a user uploads an asset, we store it in the bucket. we only allow image and video assets.
 export async function handleAssetUpload(request: IRequest, env: Env) {
 	const objectName = getAssetObjectName(request.params.uploadId)
-
 	const contentType = request.headers.get('content-type') ?? ''
-	if (!contentType.startsWith('image/') && !contentType.startsWith('video/')) {
+	const sizeLimit = getUploadSizeLimit(contentType)
+	if (sizeLimit === undefined) {
 		return error(400, 'Invalid content type')
 	}
+	const contentLength = request.headers.get('content-length')
+	if (contentLength === null) return error(411, 'Content length is required')
+	const declaredSize = Number(contentLength)
+	if (!Number.isSafeInteger(declaredSize) || declaredSize < 0) {
+		return error(400, 'Invalid content length')
+	}
+	if (declaredSize > sizeLimit) {
+		return error(413, 'Asset is too large')
+	}
+	if (!request.body) return error(400, 'Missing upload body')
 
 	if (await env.TLDRAW_BUCKET.head(objectName)) {
 		return error(409, 'Upload already exists')
 	}
 
-	await env.TLDRAW_BUCKET.put(objectName, request.body, {
-		httpMetadata: request.headers,
-	})
+	let actualSize = 0
+	const uploadTooLarge = new Error('Asset is too large')
+	const invalidUploadLength = new Error('Upload length does not match Content-Length')
+	const limitedBody = request.body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				actualSize += chunk.byteLength
+				if (actualSize > sizeLimit) {
+					controller.error(uploadTooLarge)
+					return
+				}
+				if (actualSize > declaredSize) {
+					controller.error(invalidUploadLength)
+					return
+				}
+				controller.enqueue(chunk)
+			},
+			flush(controller) {
+				if (actualSize !== declaredSize) controller.error(invalidUploadLength)
+			},
+		})
+	).pipeThrough(new FixedLengthStream(declaredSize))
+	try {
+		await env.TLDRAW_BUCKET.put(objectName, limitedBody, {
+			httpMetadata: request.headers,
+		})
+	} catch (cause) {
+		if (cause === uploadTooLarge) return error(413, 'Asset is too large')
+		if (cause === invalidUploadLength) return error(400, 'Invalid content length')
+		throw cause
+	}
 
 	return { ok: true }
 }

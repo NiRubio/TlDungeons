@@ -8,7 +8,7 @@ import { multiplayerAssetStore } from '../multiplayerAssetStore'
 import { RpgPanel } from '../RpgPanel'
 import { RpgQuickToolbar } from '../RpgQuickToolbar'
 import { RpgConditionShapeUtil } from '../RpgConditionShape'
-import { rpgCampaignRecordConfig } from '../rpgData'
+import { rpgCampaignRecordConfig } from '../../shared/rpgData'
 
 const rpgRecords = { rpg_campaign: rpgCampaignRecordConfig }
 const rpgShapeUtils = [...defaultShapeUtils, RpgConditionShapeUtil]
@@ -76,13 +76,13 @@ export function Room() {
 }
 
 function RoomWrapper({ children, roomId }: { children: ReactNode; roomId?: string }) {
-	const [didCopy, setDidCopy] = useState(false)
+	const [copyStatus, setCopyStatus] = useState<'copied' | 'error' | null>(null)
 
 	useEffect(() => {
-		if (!didCopy) return
-		const timeout = setTimeout(() => setDidCopy(false), 3000)
+		if (!copyStatus) return
+		const timeout = setTimeout(() => setCopyStatus(null), 3000)
 		return () => clearTimeout(timeout)
-	}, [didCopy])
+	}, [copyStatus])
 
 	return (
 		<div className="RoomWrapper">
@@ -91,15 +91,26 @@ function RoomWrapper({ children, roomId }: { children: ReactNode; roomId?: strin
 				<div>{roomId}</div>
 				<button
 					className="RoomWrapper-copy"
-					onClick={() => {
-						navigator.clipboard.writeText(window.location.href)
-						setDidCopy(true)
+					onClick={async () => {
+						try {
+							await navigator.clipboard.writeText(window.location.href)
+							setCopyStatus('copied')
+						} catch (error) {
+							console.error('Failed to copy room link:', error)
+							setCopyStatus('error')
+						}
 					}}
-					aria-label="copy room link"
+					aria-label="Copiar enlace de la sala"
 				>
-					Copy link
-					{didCopy && <div className="RoomWrapper-copied">Copied!</div>}
+					Copiar enlace
 				</button>
+				{copyStatus && (
+					<span role="status">
+						{copyStatus === 'copied'
+							? 'Enlace copiado'
+							: 'No se pudo copiar el enlace'}
+					</span>
+				)}
 			</div>
 			<div className="RoomWrapper-content">{children}</div>
 		</div>

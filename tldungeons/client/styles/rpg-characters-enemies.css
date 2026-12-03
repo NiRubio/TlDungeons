@@ -1,0 +1,246 @@
+.RpgAbilityGrid {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 4px;
+}
+
+.RpgAbilityField {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+	align-items: center;
+	gap: 3px;
+	font-size: 11px;
+}
+
+.RpgAbilityField input {
+	min-width: 0;
+	padding: 3px;
+	text-align: center;
+}
+
+.RpgCharacterStats {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 3px;
+	margin-top: 6px;
+	font-size: 11px;
+}
+
+.RpgEnemySaves label {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 3px;
+}
+
+.RpgEnemySaves input {
+	width: 100%;
+	min-width: 0;
+	padding: 3px;
+	text-align: center;
+}
+
+.RpgConditions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 6px;
+}
+
+.RpgCondition {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 2px 5px;
+	border: 1px solid;
+	border-radius: 999px;
+	font-size: 11px;
+}
+
+.RpgCondition button {
+	width: 18px;
+	min-height: 18px !important;
+	padding: 0;
+}
+
+.RpgError {
+	color: #e5484d;
+	font-size: 12px;
+}
+
+.RpgPrimary {
+	background: hsl(217, 89%, 61%) !important;
+	border-color: hsl(217, 89%, 61%) !important;
+	color: white !important;
+}
+
+.InitiativeList {
+	margin: 8px 0;
+	padding: 0;
+	list-style-position: inside;
+}
+
+.InitiativeList li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 32px;
+	padding: 3px 6px;
+	border-radius: 6px;
+}
+
+.InitiativeList li.is-current {
+	background: hsl(217, 89%, 61%, 0.12);
+	font-weight: 700;
+}
+
+.InitiativeList li button {
+	width: 28px;
+	flex: none;
+}
+
+.EnemyList {
+	display: grid;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.EnemyCard {
+	padding: 8px;
+}
+
+.EnemyVisual {
+	position: relative;
+	height: 150px;
+	overflow: hidden;
+	border-radius: 6px;
+	background: linear-gradient(145deg, var(--gray-dark), var(--gray-light));
+}
+
+.EnemyPortrait,
+.EnemyPortraitPlaceholder {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.EnemyPortrait {
+	display: block;
+	object-fit: cover;
+}
+
+.EnemyPortraitPlaceholder {
+	background:
+		radial-gradient(circle at 50% 30%, var(--gray-light), transparent 58%),
+		linear-gradient(145deg, var(--gray-dark), var(--gray-light));
+}
+
+.EnemyAc {
+	position: absolute;
+	top: 6px;
+	right: 8px;
+	width: 36px;
+	height: 39px;
+}
+
+.EnemyAc img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+
+.EnemyAc strong {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	color: #111;
+	font-size: 12px;
+	line-height: 1;
+	text-shadow: 0 0 2px white;
+}
+
+.EnemyHpOverlay {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	display: grid;
+	gap: 4px;
+	padding: 18px 8px 0;
+	background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+	color: white;
+}
+
+.EnemyHpOverlay > span {
+	justify-self: end;
+	font-size: 11px;
+	font-weight: 700;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.EnemyImagePasteTarget {
+	margin: 6px 0;
+	padding: 7px;
+	border: 1px dashed var(--gray-dark);
+	border-radius: 6px;
+	text-align: center;
+	font-size: 11px;
+}
+
+.EnemyImagePasteTarget:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.EnemyImagePasteTarget label {
+	display: grid;
+	gap: 5px;
+	cursor: pointer;
+}
+
+.EnemyImagePasteTarget input {
+	font-size: 10px;
+}
+
+.EnemyImageError {
+	color: #c62828;
+}
+
+.EnemyTitle {
+	margin: 8px 0 6px;
+	font-size: 13px;
+}
+
+.HpBar {
+	height: 8px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.4);
+	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+
+.HpBar div {
+	height: 100%;
+	border-radius: inherit;
+	background: #35bd78;
+	transition: width 180ms ease;
+}
+
+.HpBar.is-warning div {
+	background: #e6a52f;
+}
+
+.HpBar.is-critical div {
+	background: #df5252;
+}
+
+.RpgPanel-section p {
+	margin: 6px 0 0;
+	font-size: 11px;
+	opacity: 0.65;
+}
+

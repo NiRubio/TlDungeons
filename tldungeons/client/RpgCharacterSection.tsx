@@ -1,6 +1,6 @@
 import { CollapsibleSection } from './CollapsibleSection'
 import { formatModifier, getAbilityModifier } from './rpgCombat'
-import { RPG_ABILITIES, RpgAbility, RpgCharacter, RpgCondition } from './rpgData'
+import { RPG_ABILITIES, RpgAbility, RpgCharacter, RpgCondition } from '../shared/rpgData'
 
 interface RpgCharacterSectionProps {
 	characters: RpgCharacter[]

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { Editor, TLRecord, TLStore } from 'tldraw'
 import { createShapeId, toRichText } from 'tldraw'
-import { RpgCampaignRecord } from './rpgData'
+import { RpgCampaignRecord } from '../shared/rpgData'
 import {
 	createCaShieldAsset,
 	createEnemyCanvasOverlayShapes,
@@ -30,13 +30,14 @@ export function useRpgCanvasSync({
 	setCampaign,
 }: UseRpgCanvasSyncProps) {
 	useEffect(() => {
-		if (!campaign) return
+		const currentCampaign = campaignRef.current
+		if (!currentCampaign) return
 		const caAsset = createCaShieldAsset()
 		if (!editor.getAsset(caAsset.id)) editor.createAssets([caAsset])
 
-		let nextEnemies = campaign.enemies
+		let nextEnemies = currentCampaign.enemies
 		let migratedEnemies = false
-		const activeEnemyIds = new Set(campaign.enemies.map((enemy) => enemy.id))
+		const activeEnemyIds = new Set(currentCampaign.enemies.map((enemy) => enemy.id))
 		for (const shape of editor.getCurrentPageShapes()) {
 			if (
 				shape.type === 'image' &&
@@ -47,7 +48,7 @@ export function useRpgCanvasSync({
 				editor.deleteShape(shape.id)
 			}
 		}
-		for (const enemy of campaign.enemies) {
+		for (const enemy of currentCampaign.enemies) {
 			if (!enemy.canvasShapeId) continue
 			for (const orphanedImage of editor.getCurrentPageShapes()) {
 				if (
@@ -222,11 +223,11 @@ export function useRpgCanvasSync({
 		}
 
 		if (migratedEnemies) {
-			const nextCampaign = { ...campaign, enemies: nextEnemies }
+			const nextCampaign = { ...currentCampaign, enemies: nextEnemies }
 			store.put([nextCampaign as unknown as TLRecord])
 			setCampaign(nextCampaign)
 		}
-	}, [campaign, editor, setCampaign, store])
+	}, [campaign?.enemies, campaignRef, editor, setCampaign, store])
 
 	useEffect(() => {
 		const syncConditionOverlays = () => {

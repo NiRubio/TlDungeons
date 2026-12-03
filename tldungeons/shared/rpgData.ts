@@ -19,8 +19,10 @@ export interface RpgEnemy {
 	hp: number
 	maxHp: number
 	ac: number
-	status: 'Activo' | 'Inconsciente' | 'Muerto' | 'Otro'
-	conditions: string[]
+	/** @deprecated Retained for old synchronized campaign records. */
+	status?: 'Activo' | 'Inconsciente' | 'Muerto' | 'Otro'
+	/** @deprecated Retained for old synchronized campaign records. */
+	conditions?: string[]
 	abilityScores?: Partial<Record<RpgAbility, number>>
 	savingThrows?: Partial<Record<RpgAbility, number>>
 	effects?: RpgCondition[]
@@ -96,10 +98,32 @@ export function getFavoriteMacros(macros: RpgMacro[]): RpgMacro[] {
 		.sort((a, b) => (a.favoriteOrder ?? 0) - (b.favoriteOrder ?? 0))
 }
 
+export function reorderFavoriteMacroIds(
+	favoriteIds: string[],
+	sourceId: string,
+	targetId: string,
+	insertAfter: boolean
+): string[] | undefined {
+	if (sourceId === targetId) return undefined
+
+	const sourceIndex = favoriteIds.indexOf(sourceId)
+	const targetIndex = favoriteIds.indexOf(targetId)
+	if (sourceIndex < 0 || targetIndex < 0) return undefined
+
+	const orderedIds = [...favoriteIds]
+	orderedIds.splice(sourceIndex, 1)
+	const adjustedTargetIndex = orderedIds.indexOf(targetId) + (insertAfter ? 1 : 0)
+	orderedIds.splice(adjustedTargetIndex, 0, sourceId)
+	return orderedIds
+}
+
 export interface RpgAction {
 	id: string
 	time: string
 	text: string
+	expression?: string
+	label?: string
+	repeatable?: boolean
 }
 
 export interface RpgDie {
@@ -158,8 +182,8 @@ export const rpgCampaignRecordConfig: CustomRecordInfo = {
 				hp: T.number,
 				maxHp: T.number,
 				ac: T.number,
-				status: T.literalEnum('Activo', 'Inconsciente', 'Muerto', 'Otro'),
-				conditions: T.arrayOf(T.string),
+				status: T.literalEnum('Activo', 'Inconsciente', 'Muerto', 'Otro').optional(),
+				conditions: T.arrayOf(T.string).optional(),
 				abilityScores: T.object({
 					str: T.number.optional(),
 					dex: T.number.optional(),
@@ -243,6 +267,9 @@ export const rpgCampaignRecordConfig: CustomRecordInfo = {
 				id: T.string,
 				time: T.string,
 				text: T.string,
+				expression: T.string.optional(),
+				label: T.string.optional(),
+				repeatable: T.boolean.optional(),
 			})
 		),
 		lastRoll: T.object({
@@ -286,7 +313,8 @@ export function rollCampaignExpression(
 	campaign: RpgCampaignRecord,
 	expression: string,
 	playerName: string,
-	label?: string
+	label?: string,
+	repeatable = false
 ): RpgCampaignRecord {
 	const result = rollDiceExpression(expression)
 	const lastRoll: RpgRoll = {
@@ -306,6 +334,9 @@ export function rollCampaignExpression(
 		id: createId('action'),
 		time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
 		text: `${playerName} lanzó${label ? ` ${label}` : ''} (${expression}): [${result.dice.map((die) => die.value).join(', ')}]${modifierText} = ${result.total}`,
+		expression,
+		label,
+		repeatable,
 	}
 
 	return {
@@ -317,39 +348,65 @@ export function rollCampaignExpression(
 
 /**
  * Rolls a supported dice expression and returns each result, the modifier, and the total.
- * Supports d4, d6, d8, d12, d20, and d100, with up to 100 dice in each term.
+ * Supports d4, d6, d8, d10, d12, d20, and d100, with up to 100 dice in each term.
  */
 export function rollDiceExpression(expression: string) {
 	const normalized = expression.trim().replace(/\s+/g, '')
-	const dicePattern = /([+-]?)(\d*)d(\d+)/gi
+	const termPattern = /([+-]?)(?:(\d*)d(\d+)|(\d+))/gi
+	const terms: (
+		| { sign: number; count: number; sides: number }
+		| { sign: number; value: number }
+	)[] = []
+	let cursor = 0
+
+	while (cursor < normalized.length) {
+		const match = termPattern.exec(normalized)
+		if (!match || match.index !== cursor || (terms.length > 0 && !match[1])) {
+			throw new Error('Expresion de dados no valida')
+		}
+
+		const sign = match[1] === '-' ? -1 : 1
+		if (match[3] !== undefined) {
+			const count = Number(match[2] || '1')
+			const sides = Number(match[3])
+			if (
+				!Number.isInteger(count) ||
+				count < 1 ||
+				count > 100 ||
+				![4, 6, 8, 10, 12, 20, 100].includes(sides)
+			) {
+				throw new Error('Expresion de dados no valida')
+			}
+			terms.push({ sign, count, sides })
+		} else {
+			const value = Number(match[4])
+			if (!Number.isSafeInteger(value)) {
+				throw new Error('Expresion de dados no valida')
+			}
+			terms.push({ sign, value })
+		}
+		cursor = termPattern.lastIndex
+	}
+
+	if (!terms.some((term) => 'sides' in term)) {
+		throw new Error('Usa una expresion como 2d6+5')
+	}
+
 	let total = 0
 	let modifier = 0
 	const dice: {value: number, sides: number}[] = []
-		let match: RegExpExecArray | null
-
-	while ((match = dicePattern.exec(normalized)) !== null) {
-		const sign = match[1] === '-' ? -1 : 1
-		const count = Number(match[2] || '1')
-		const sides = Number(match[3])
-		if (!Number.isInteger(count) || count < 1 || count > 100 || ![4, 6, 8, 12, 20, 100].includes(sides)) {
-			throw new Error('Expresion de dados no valida')
-		}
-		for (let i = 0; i < count; i++) {
-			const value = Math.floor(Math.random() * sides) + 1
-			dice.push({ value, sides })
-			total += sign * value
-		}
-	}
-	
-	const remainder = normalized.replace(dicePattern, '');
-	const modifierMatches = remainder.match(/[+-]\d+/g);
-	if (modifierMatches) {
-		for (const item of modifierMatches) {
-			modifier += Number(item)
+	for (const term of terms) {
+		if ('sides' in term) {
+			for (let i = 0; i < term.count; i++) {
+				const value = Math.floor(Math.random() * term.sides) + 1
+				dice.push({ value, sides: term.sides })
+				total += term.sign * value
+			}
+		} else {
+			modifier += term.sign * term.value
 		}
 	}
 	total += modifier
 
-	if (!dice.length) throw new Error('Usa una expresion como 2d6+5')
 	return { dice, modifier, total }
 }
