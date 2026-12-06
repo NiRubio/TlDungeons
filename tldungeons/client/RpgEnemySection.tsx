@@ -6,10 +6,10 @@ interface RpgEnemySectionProps {
 	enemies: RpgEnemy[]
 	name: string
 	setName: (value: string) => void
-	hp: number
-	setHp: (value: number) => void
-	ac: number
-	setAc: (value: number) => void
+	hp: string
+	setHp: (value: string) => void
+	ac: string
+	setAc: (value: string) => void
 	imageBusy: string | null
 	imageError: string | null
 	onAdd: () => void
@@ -48,13 +48,13 @@ export function RpgEnemySection({
 				<input
 					type="number"
 					value={hp}
-					onChange={(event) => setHp(Number(event.target.value))}
+					onChange={(event) => setHp(event.target.value)}
 					placeholder="HP"
 				/>
 				<input
 					type="number"
 					value={ac}
-					onChange={(event) => setAc(Number(event.target.value))}
+					onChange={(event) => setAc(event.target.value)}
 					placeholder="CA"
 				/>
 				<button onClick={onAdd}>Añadir enemigo</button>

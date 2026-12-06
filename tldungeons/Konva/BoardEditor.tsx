@@ -42,6 +42,20 @@ interface Point {
 	y: number
 }
 
+interface SelectionBox {
+	start: Point
+	current: Point
+}
+
+type ContextSubmenu = 'edit' | 'organize' | 'reorder' | 'page' | null
+
+interface ContextMenuState {
+	x: number
+	y: number
+	itemIds: string[]
+	submenu: ContextSubmenu
+}
+
 interface Draft {
 	tool: 'rectangle' | 'ellipse' | 'freehand'
 	start: Point
@@ -83,7 +97,10 @@ export function BoardEditor({
 	const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
 	const [tool, setTool] = useState<Tool>('select')
 	const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+	const [selectedItemIds, setSelectedItemIds] = useState<string[]>([])
 	const [draft, setDraft] = useState<Draft | null>(null)
+	const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null)
+	const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 	const [history, setHistory] = useState<HistoryState>({ past: [], future: [] })
 	const [pageMenuOpen, setPageMenuOpen] = useState(false)
 	const [workbookMenuOpen, setWorkbookMenuOpen] = useState(false)
@@ -99,7 +116,10 @@ export function BoardEditor({
 	const fileInputRef = useRef<HTMLInputElement>(null)
 	const transformerRef = useRef<Konva.Transformer>(null)
 	const nodeRefs = useRef(new Map<string, Konva.Node>())
-	const panning = useRef<{ point: Point; moved: boolean } | null>(null)
+	const transientItemsRef = useRef(new Map<string, BoardItem>())
+	const draggingItemIdRef = useRef<string | null>(null)
+	const dragSelectionRef = useRef<Map<string, Point> | null>(null)
+	const panning = useRef<{ point: Point; moved: boolean; button: number; itemId?: string } | null>(null)
 	const cancelPageRename = useRef(false)
 	const textEditorRef = useRef<HTMLTextAreaElement>(null)
 	const textEditFinishing = useRef(false)
@@ -139,6 +159,7 @@ export function BoardEditor({
 		setDocument(sharedDocument)
 		setHistory({ past: [], future: [] })
 		setSelectedItemId(null)
+		setSelectedItemIds([])
 	}, [sharedDocument])
 
 	useEffect(() => {
@@ -149,6 +170,7 @@ export function BoardEditor({
 		[activePage.id, document]
 	)
 	const selectedItem = document.items.find((item) => item.id === selectedItemId)
+	const selectedItems = document.items.filter((item) => selectedItemIds.includes(item.id))
 
 	useEffect(() => {
 		if (!viewportElement) return
@@ -176,6 +198,16 @@ export function BoardEditor({
 	}, [pageMenuOpen, workbookMenuOpen])
 
 	useEffect(() => {
+		if (!contextMenu) return
+		const closeContextMenu = (event: PointerEvent) => {
+			if (event.target instanceof Element && event.target.closest('.board-context-menu')) return
+			setContextMenu(null)
+		}
+		globalThis.document.addEventListener('pointerdown', closeContextMenu)
+		return () => globalThis.document.removeEventListener('pointerdown', closeContextMenu)
+	}, [contextMenu])
+
+	useEffect(() => {
 		if (!textEdit) return
 		const input = textEditorRef.current
 		input?.focus()
@@ -185,13 +217,16 @@ export function BoardEditor({
 	useEffect(() => {
 		const transformer = transformerRef.current
 		if (!transformer) return
-		const selectedNode =
-			tool === 'select' && !textEdit && selectedItem && !selectedItem.isLocked
-				? nodeRefs.current.get(selectedItem.id)
-				: undefined
-		transformer.nodes(selectedNode ? [selectedNode] : [])
+		const selectedNodes =
+			tool === 'select' && !textEdit
+				? selectedItems
+						.filter((item) => !item.isLocked)
+						.map((item) => nodeRefs.current.get(item.id))
+						.filter((node): node is Konva.Node => node !== undefined)
+				: []
+		transformer.nodes(selectedNodes)
 		transformer.getLayer()?.batchDraw()
-	}, [renderItems, selectedItem, textEdit, tool])
+	}, [renderItems, selectedItems, textEdit, tool])
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -238,7 +273,7 @@ export function BoardEditor({
 				}
 				setDraft(null)
 				setTool('select')
-				setSelectedItemId(null)
+				selectItems([])
 				return
 			}
 			if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -402,22 +437,272 @@ export function BoardEditor({
 	}
 
 	function updateItem(itemId: string, update: (item: BoardItem) => BoardItem) {
-		const item = document.items.find((entry) => entry.id === itemId)
+		const currentDocument = documentRef.current
+		const item = currentDocument.items.find((entry) => entry.id === itemId)
 		if (!item) return
 		commitDocument({
-			...document,
-			items: document.items.map((entry) => (entry.id === itemId ? update(item) : entry)),
+			...currentDocument,
+			items: currentDocument.items.map((entry) => (entry.id === itemId ? update(item) : entry)),
 		})
 	}
 
+	function startItemDrag(itemId: string) {
+		const ids = selectedItemIds.includes(itemId) ? selectedItemIds : [itemId]
+		if (!selectedItemIds.includes(itemId)) selectItems(ids, itemId)
+		dragSelectionRef.current = new Map(
+			documentRef.current.items
+				.filter((item) => ids.includes(item.id))
+				.map((item) => [item.id, { x: item.x, y: item.y }])
+		)
+	}
+
+	function updateItemPositionDuringDrag(itemId: string) {
+		const node = nodeRefs.current.get(itemId)
+		if (!node) return
+		const currentDocument = documentRef.current
+		const dragSelection = dragSelectionRef.current ?? new Map([[itemId, { x: node.x(), y: node.y() }]])
+		const activeStart = dragSelection.get(itemId) ?? { x: node.x(), y: node.y() }
+		const dx = node.x() - activeStart.x
+		const dy = node.y() - activeStart.y
+		draggingItemIdRef.current = itemId
+		for (const [id, start] of dragSelection) {
+			const currentItem = transientItemsRef.current.get(id) ??
+				currentDocument.items.find((item) => item.id === id)
+			if (!currentItem) continue
+			const nextPosition = id === itemId ? { x: node.x(), y: node.y() } : { x: start.x + dx, y: start.y + dy }
+			const itemNode = nodeRefs.current.get(id)
+			if (itemNode && id !== itemId) itemNode.position(nextPosition)
+			transientItemsRef.current.set(id, { ...currentItem, ...nextPosition })
+		}
+		for (const listener of boardApiListenersRef.current) listener()
+	}
+
+	function finishItemDrag(itemId: string) {
+		const currentDocument = documentRef.current
+		const node = nodeRefs.current.get(itemId)
+		const nextItems = currentDocument.items.map((item) => {
+			const transientItem = transientItemsRef.current.get(item.id)
+			if (item.id === itemId && node) return { ...item, x: node.x(), y: node.y() }
+			return transientItem ?? item
+		})
+		transientItemsRef.current.clear()
+		draggingItemIdRef.current = null
+		dragSelectionRef.current = null
+		commitDocument({ ...currentDocument, items: nextItems })
+	}
+
+	function updateItemTransient(itemId: string, update: (item: BoardItem) => BoardItem) {
+		const currentItem = transientItemsRef.current.get(itemId) ??
+			documentRef.current.items.find((item) => item.id === itemId)
+		if (!currentItem) return
+		const nextItem = update(currentItem)
+		transientItemsRef.current.set(itemId, nextItem)
+		applyItemToNode(nextItem)
+		for (const listener of boardApiListenersRef.current) listener()
+	}
+
+	function applyItemToNode(item: BoardItem) {
+		const node = nodeRefs.current.get(item.id)
+		if (!node) return
+		node.setAttrs({
+			x: item.x,
+			y: item.y,
+			rotation: item.rotation,
+			scaleX: item.scaleX,
+			scaleY: item.scaleY,
+		})
+		if ('width' in item) node.setAttr('width', item.width)
+		if ('height' in item) node.setAttr('height', item.height)
+		if (item.type === 'text') node.setAttrs({ text: item.text, fill: item.fill })
+		if (item.type === 'rectangle') node.setAttrs({ fill: item.fill, stroke: item.stroke })
+		node.getLayer()?.batchDraw()
+	}
+
 	function deleteSelectedItem() {
-		if (!selectedItemId || !selectedItem) return
-		if (selectedItem.isLocked) return
+		const ids = selectedItemIds.length ? selectedItemIds : selectedItemId ? [selectedItemId] : []
+		const deletableIds = new Set(
+			document.items.filter((item) => ids.includes(item.id) && !item.isLocked).map((item) => item.id)
+		)
+		if (!deletableIds.size) return
 		commitDocument({
 			...document,
-			items: document.items.filter((item) => item.id !== selectedItemId),
+			items: document.items.filter((item) => !deletableIds.has(item.id)),
 		})
 		setSelectedItemId(null)
+		setSelectedItemIds([])
+	}
+
+	function selectItems(ids: string[], primaryId = ids[0] ?? null) {
+		setSelectedItemIds(ids)
+		setSelectedItemId(primaryId)
+	}
+
+	function selectItem(itemId: string, additive = false) {
+		if (!additive) {
+			selectItems([itemId], itemId)
+			return
+		}
+		const nextIds = selectedItemIds.includes(itemId)
+			? selectedItemIds.filter((id) => id !== itemId)
+			: [...selectedItemIds, itemId]
+		selectItems(nextIds, nextIds.includes(itemId) ? itemId : nextIds[0] ?? null)
+	}
+
+	function getContextItems(): BoardItem[] {
+		const ids = new Set(contextMenu?.itemIds ?? selectedItemIds)
+		return documentRef.current.items.filter((item) => ids.has(item.id) && !item.isLocked)
+	}
+
+	function openContextMenu(clientX: number, clientY: number, itemId?: string) {
+		const itemIds = itemId
+			? selectedItemIds.includes(itemId)
+				? selectedItemIds
+				: [itemId]
+			: selectedItemIds
+		if (!itemIds.length) return
+		const bounds = viewportElement?.getBoundingClientRect()
+		if (!bounds) return
+		selectItems(itemIds, itemIds[0])
+		setContextMenu({
+			x: clientX - bounds.left,
+			y: clientY - bounds.top,
+			itemIds,
+			submenu: null,
+		})
+	}
+
+	function updateContextItems(update: (item: BoardItem) => BoardItem) {
+		const items = getContextItems()
+		if (!items.length) return
+		const ids = new Set(items.map((item) => item.id))
+		commitDocument({
+			...documentRef.current,
+			items: documentRef.current.items.map((item) => (ids.has(item.id) ? update(item) : item)),
+		})
+	}
+
+	function frameContextItems() {
+		const items = getContextItems()
+		if (!items.length || !stageSize.width || !stageSize.height) return
+		const left = Math.min(...items.map((item) => item.x))
+		const top = Math.min(...items.map((item) => item.y))
+		const right = Math.max(...items.map((item) => item.x + getItemWidth(item)))
+		const bottom = Math.max(...items.map((item) => item.y + getItemHeight(item)))
+		const center = { x: (left + right) / 2, y: (top + bottom) / 2 }
+		setViewport((current) => ({
+			...current,
+			x: stageSize.width / 2 - center.x * current.scale,
+			y: stageSize.height / 2 - center.y * current.scale,
+		}))
+		setContextMenu(null)
+	}
+
+	function flipContextItems(axis: 'x' | 'y') {
+		updateContextItems((item) =>
+			axis === 'x' ? { ...item, scaleX: -item.scaleX } : { ...item, scaleY: -item.scaleY }
+		)
+		setContextMenu(null)
+	}
+
+	function toggleContextItemLocks() {
+		const ids = new Set(contextMenu?.itemIds ?? selectedItemIds)
+		const items = documentRef.current.items.filter((item) => ids.has(item.id))
+		if (!items.length) return
+		const shouldLock = items.some((item) => !item.isLocked)
+		commitDocument({
+			...documentRef.current,
+			items: documentRef.current.items.map((item) =>
+				ids.has(item.id) ? { ...item, isLocked: shouldLock } : item
+			),
+		})
+		setContextMenu(null)
+	}
+
+	function reorderContextItems(direction: 'front' | 'forward' | 'backward' | 'back') {
+		const items = getContextItems()
+		if (!items.length) return
+		const ids = new Set(items.map((item) => item.id))
+		const pageItems = documentRef.current.items.filter(
+			(item) => item.pageId === activePage.id && item.zIndex !== Number.MAX_SAFE_INTEGER
+		)
+		const selected = pageItems.filter((item) => ids.has(item.id))
+		const other = pageItems.filter((item) => !ids.has(item.id))
+		let ordered: BoardItem[]
+		if (direction === 'front') ordered = [...other, ...selected]
+		else if (direction === 'back') ordered = [...selected, ...other]
+		else {
+			const sorted = [...pageItems].sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id))
+			const offset = direction === 'forward' ? 1 : -1
+			ordered = sorted.map((item, index) => {
+				if (!ids.has(item.id)) return item
+				const targetIndex = Math.max(0, Math.min(sorted.length - 1, index + offset))
+				return sorted[targetIndex]
+			})
+			const unique = [...new Set(ordered.map((item) => item.id))]
+			ordered = unique.map((id) => sorted.find((item) => item.id === id) as BoardItem)
+		}
+		const zById = new Map(ordered.map((item, index) => [item.id, index]))
+		commitDocument({
+			...documentRef.current,
+			items: documentRef.current.items.map((item) =>
+				zById.has(item.id) ? { ...item, zIndex: zById.get(item.id) ?? item.zIndex } : item
+			),
+		})
+		setContextMenu(null)
+	}
+
+	function moveContextItemsToPage(pageId: string) {
+		const page = documentRef.current.pages.find((item) => item.id === pageId)
+		if (!page) return
+		updateContextItems((item) => ({ ...item, pageId }))
+		setContextMenu(null)
+	}
+
+	async function copyContextItems() {
+		const items = getContextItems()
+		if (!items.length) return
+		try {
+			await navigator.clipboard.writeText(JSON.stringify(items))
+		} catch {
+			setAssetError('No se pudieron copiar los elementos.')
+		}
+		setContextMenu(null)
+	}
+
+	async function pasteContextItems() {
+		try {
+			const parsed: unknown = JSON.parse(await navigator.clipboard.readText())
+			if (!Array.isArray(parsed)) return
+			const pasted = parsed
+				.filter((item): item is BoardItem => typeof item === 'object' && item !== null && 'type' in item)
+				.map((item) => ({ ...item, id: createBoardId('item'), pageId: activePage.id, x: item.x + 24, y: item.y + 24 }))
+			if (pasted.length) commitDocument({ ...documentRef.current, items: [...documentRef.current.items, ...pasted] })
+		} catch {
+			setAssetError('El portapapeles no contiene elementos de la pizarra.')
+		}
+		setContextMenu(null)
+	}
+
+	function duplicateContextItems() {
+		const copies = getContextItems().map((item) => ({ ...item, id: createBoardId('item'), x: item.x + 24, y: item.y + 24 }))
+		if (copies.length) commitDocument({ ...documentRef.current, items: [...documentRef.current.items, ...copies] })
+		setContextMenu(null)
+	}
+
+	function deleteContextItems() {
+		const ids = new Set(getContextItems().map((item) => item.id))
+		if (!ids.size) return
+		commitDocument({ ...documentRef.current, items: documentRef.current.items.filter((item) => !ids.has(item.id)) })
+		selectItems([])
+		setContextMenu(null)
+	}
+
+	function selectAllContextItems() {
+		const ids = documentRef.current.items
+			.filter((item) => item.pageId === activePage.id && !item.isLocked && item.zIndex !== Number.MAX_SAFE_INTEGER)
+			.map((item) => item.id)
+		selectItems(ids)
+		setContextMenu(null)
 	}
 
 	function toggleSelectedItemLock() {
@@ -592,6 +877,17 @@ export function BoardEditor({
 		}
 	}
 
+	function getItemIdForNode(node: Konva.Node): string | undefined {
+		let current: Konva.Node | null = node
+		const itemIds = new Set(documentRef.current.items.map((item) => item.id))
+		while (current) {
+			const id = current.id()
+			if (itemIds.has(id)) return id
+			current = current.getParent()
+		}
+		return undefined
+	}
+
 	function handleCanvasMouseDown(event: Konva.KonvaEventObject<MouseEvent>) {
 		const stage = event.target.getStage()
 		if (!stage) return
@@ -599,9 +895,19 @@ export function BoardEditor({
 		const worldPoint = getWorldPoint(stage)
 		if (!pointer || !worldPoint) return
 
-		if (spacePressed || event.evt.button === 1 || (tool === 'select' && event.target === stage)) {
-			panning.current = { point: pointer, moved: false }
-			if (tool === 'select' && event.target === stage) setSelectedItemId(null)
+		if (spacePressed || event.evt.button === 2 || event.evt.button === 1) {
+			event.evt.preventDefault()
+			panning.current = {
+				point: pointer,
+				moved: false,
+				button: event.evt.button,
+				itemId: event.evt.button === 2 ? getItemIdForNode(event.target) : undefined,
+			}
+			return
+		}
+		if (tool === 'select' && event.target === stage) {
+			setSelectionBox({ start: worldPoint, current: worldPoint })
+			selectItems([])
 			return
 		}
 		if (tool === 'select') return
@@ -660,6 +966,10 @@ export function BoardEditor({
 		const worldPoint = stage ? getWorldPoint(stage) : undefined
 		if (!worldPoint) return
 		lastWorldPoint.current = worldPoint
+		if (selectionBox) {
+			setSelectionBox((current) => (current ? { ...current, current: worldPoint } : null))
+			return
+		}
 		if (!draft) return
 		setDraft((current) => {
 			if (!current) return null
@@ -674,9 +984,35 @@ export function BoardEditor({
 		})
 	}
 
-	function handleCanvasMouseUp() {
+	function handleCanvasMouseUp(event?: Konva.KonvaEventObject<MouseEvent>) {
 		if (panning.current) {
+			const pan = panning.current
 			panning.current = null
+			if (pan.button === 2 && !pan.moved && event) {
+				openContextMenu(event.evt.clientX, event.evt.clientY, pan.itemId)
+			}
+			return
+		}
+		if (selectionBox) {
+			const left = Math.min(selectionBox.start.x, selectionBox.current.x)
+			const top = Math.min(selectionBox.start.y, selectionBox.current.y)
+			const right = Math.max(selectionBox.start.x, selectionBox.current.x)
+			const bottom = Math.max(selectionBox.start.y, selectionBox.current.y)
+			const ids = document.items
+				.filter((item) => item.pageId === activePage.id)
+				.filter((item) => !item.isLocked && item.zIndex !== Number.MAX_SAFE_INTEGER)
+				.filter((item) => {
+					const width = getItemWidth(item) * Math.abs(item.scaleX)
+					const height = getItemHeight(item) * Math.abs(item.scaleY)
+					const itemLeft = item.x + Math.min(0, width)
+					const itemTop = item.y + Math.min(0, height)
+					const itemRight = item.x + Math.max(0, width)
+					const itemBottom = item.y + Math.max(0, height)
+					return itemLeft >= left && itemTop >= top && itemRight <= right && itemBottom <= bottom
+				})
+				.map((item) => item.id)
+			selectItems(ids)
+			setSelectionBox(null)
 			return
 		}
 		if (!draft) return
@@ -851,7 +1187,7 @@ function handleTransformEnd(itemId: string) {
 		getActivePageId: () => activePage.id,
 		getSelectedItem: () =>
 			documentRef.current.items.find((item) => item.id === selectedItemId),
-		getItem: (itemId) => documentRef.current.items.find((item) => item.id === itemId),
+		getItem: (itemId) => transientItemsRef.current.get(itemId) ?? documentRef.current.items.find((item) => item.id === itemId),
 		getViewportCenter: getDefaultMediaPoint,
 		addItem: (item) =>
 			requireValue(boardApiActionsRef.current, 'La API de pizarra no está lista.').addItems([item]),
@@ -882,6 +1218,8 @@ function handleTransformEnd(itemId: string) {
 				),
 			})
 		},
+		updateItemTransient,
+		isDragging: () => draggingItemIdRef.current !== null,
 		deleteItem: (itemId) => {
 			const currentDocument = documentRef.current
 			if (!currentDocument.items.some((item) => item.id === itemId)) {
@@ -897,7 +1235,7 @@ function handleTransformEnd(itemId: string) {
 			if (itemId && !documentRef.current.items.some((item) => item.id === itemId)) {
 				throw new Error(`No existe el elemento "${itemId}".`)
 			}
-			setSelectedItemId(itemId)
+			selectItems(itemId ? [itemId] : [])
 		},
 	}
 	const boardApi = useMemo<BoardApi>(
@@ -918,6 +1256,8 @@ function handleTransformEnd(itemId: string) {
 				requireValue(boardApiActionsRef.current, 'La API de pizarra no está lista.').addItems(items),
 			updateItem: (itemId, update) =>
 				requireValue(boardApiActionsRef.current, 'La API de pizarra no está lista.').updateItem(itemId, update),
+			updateItemTransient: (itemId, update) => boardApiActionsRef.current?.updateItemTransient(itemId, update),
+			isDragging: () => boardApiActionsRef.current?.isDragging() ?? false,
 			deleteItem: (itemId) =>
 				requireValue(boardApiActionsRef.current, 'La API de pizarra no está lista.').deleteItem(itemId),
 			selectItem: (itemId) =>
@@ -934,6 +1274,40 @@ function handleTransformEnd(itemId: string) {
 		onBoardApiReady?.(boardApi)
 		return () => onBoardApiReady?.(null)
 	}, [boardApi, onBoardApiReady])
+
+	const renderBoardItem = (item: ReturnType<typeof getBoardPageRenderItems>[number]) => (
+		<BoardItemNode
+			key={item.id}
+			item={item}
+			tool={tool}
+			hidden={textEdit?.item.id === item.id}
+			onMediaError={setAssetError}
+			onOpenBookmark={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
+			onSelect={(additive) => selectItem(item.id, additive)}
+			onRegister={(node) => {
+				if (node) nodeRefs.current.set(item.id, node)
+				else nodeRefs.current.delete(item.id)
+			}}
+			onDragStart={() => startItemDrag(item.id)}
+			onDragEnd={() => finishItemDrag(item.id)}
+			onDragMove={() => updateItemPositionDuringDrag(item.id)}
+			onTransformEnd={() => handleTransformEnd(item.id)}
+			onTextEditStart={() => {
+				const current = document.items.find(
+					(entry): entry is BoardTextItem => entry.id === item.id && entry.type === 'text'
+				)
+				if (current) beginTextEditing(current, false)
+			}}
+		/>
+	)
+
+	const overlayItemIds = new Set(
+		document.items
+			.filter((item) => item.zIndex === Number.MAX_SAFE_INTEGER)
+			.map((item) => item.id)
+	)
+	const regularItems = renderItems.filter((item) => !overlayItemIds.has(item.id))
+	const overlayItems = renderItems.filter((item) => overlayItemIds.has(item.id))
 
 	return (
 		<main className="board-editor">
@@ -1193,48 +1567,21 @@ function handleTransformEnd(itemId: string) {
 										: 'crosshair',
 						}}
 						onMouseDown={handleCanvasMouseDown}
+						onContextMenu={(event) => event.evt.preventDefault()}
 						onClick={handleCanvasClick}
 						onMouseMove={handleCanvasMouseMove}
-						onMouseUp={handleCanvasMouseUp}
-						onMouseLeave={handleCanvasMouseUp}
+						onMouseUp={(event) => handleCanvasMouseUp(event)}
+						onMouseLeave={() => handleCanvasMouseUp()}
 						onWheel={handleWheel}
 					>
 						<Layer>
 							<Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
-								{renderItems.map((item) => (
-									<BoardItemNode
-										key={item.id}
-										item={item}
-										tool={tool}
-										hidden={textEdit?.item.id === item.id}
-										onMediaError={setAssetError}
-										onOpenBookmark={(url) =>
-											window.open(url, '_blank', 'noopener,noreferrer')
-										}
-										onSelect={() => setSelectedItemId(item.id)}
-										onRegister={(node) => {
-											if (node) nodeRefs.current.set(item.id, node)
-											else nodeRefs.current.delete(item.id)
-										}}
-										onDragEnd={() =>
-											updateItem(item.id, (current) => {
-												const node = nodeRefs.current.get(item.id)
-												return node
-													? { ...current, x: node.x(), y: node.y() }
-													: current
-											})
-										}
-										onTransformEnd={() => handleTransformEnd(item.id)}
-										onTextEditStart={() => {
-											const current = document.items.find(
-												(entry): entry is BoardTextItem =>
-													entry.id === item.id && entry.type === 'text'
-											)
-											if (current) beginTextEditing(current, false)
-										}}
-									/>
-								))}
+								{regularItems.map(renderBoardItem)}
+								{selectionBox && <SelectionBoxPreview box={selectionBox} />}
 								{draft && <DraftPreview draft={draft} />}
+							</Group>
+							<Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale} listening={false}>
+								{overlayItems.map(renderBoardItem)}
 							</Group>
 							<Transformer
 								ref={transformerRef}
@@ -1253,6 +1600,60 @@ function handleTransformEnd(itemId: string) {
 							/>
 						</Layer>
 					</Stage>
+				)}
+				{contextMenu && (
+					<div
+						className="board-context-menu"
+						style={{ left: contextMenu.x, top: contextMenu.y }}
+						onContextMenu={(event) => event.preventDefault()}
+					>
+						<button disabled>Comentario</button>
+						<button disabled>Chat con cursor <span>/</span></button>
+						<div className="board-context-menu-item">
+							<button onClick={() => setContextMenu((menu) => (menu ? { ...menu, submenu: 'edit' } : menu))}>Editar <b>›</b></button>
+							{contextMenu.submenu === 'edit' && <div className="board-context-submenu">
+								<button onClick={frameContextItems}>Enmarcar selección</button>
+								<button disabled>Editar enlace...</button>
+								<button onClick={toggleContextItemLocks}>Bloquear/desbloquear <span>Shift + L</span></button>
+							</div>}
+						</div>
+						<div className="board-context-menu-item">
+							<button onClick={() => setContextMenu((menu) => (menu ? { ...menu, submenu: 'organize' } : menu))}>Organizar <b>›</b></button>
+							{contextMenu.submenu === 'organize' && <div className="board-context-submenu">
+								<button onClick={frameContextItems}>Enmarcar selección</button>
+								<button onClick={() => flipContextItems('x')}>Voltear H <span>Shift + H</span></button>
+								<button onClick={() => flipContextItems('y')}>Voltear V <span>Shift + V</span></button>
+							</div>}
+						</div>
+						<div className="board-context-menu-item">
+							<button onClick={() => setContextMenu((menu) => (menu ? { ...menu, submenu: 'reorder' } : menu))}>Reordenar <b>›</b></button>
+							{contextMenu.submenu === 'reorder' && <div className="board-context-submenu">
+								<button onClick={() => reorderContextItems('front')}>Traer al frente</button>
+								<button onClick={() => reorderContextItems('forward')}>Traer hacia adelante <span>Alt + ]</span></button>
+								<button onClick={() => reorderContextItems('backward')}>Enviar hacia atrás <span>Alt + [</span></button>
+								<button onClick={() => reorderContextItems('back')}>Enviar al fondo</button>
+							</div>}
+						</div>
+						<div className="board-context-menu-item">
+							<button onClick={() => setContextMenu((menu) => (menu ? { ...menu, submenu: 'page' } : menu))}>Mover a la página <b>›</b></button>
+							{contextMenu.submenu === 'page' && <div className="board-context-submenu">
+								{document.pages.map((page) => <button key={page.id} onClick={() => moveContextItemsToPage(page.id)}>{page.title}</button>)}
+								<button onClick={() => { addPage(); setContextMenu(null) }}>Nueva página</button>
+							</div>}
+						</div>
+						<div className="board-context-divider" />
+						<button onClick={() => { void copyContextItems(); deleteContextItems() }}>Cortar <span>Ctrl + X</span></button>
+						<button onClick={() => { void copyContextItems() }}>Copiar <span>Ctrl + C</span></button>
+						<button onClick={() => { void pasteContextItems() }}>Pegar <span>Ctrl + V</span></button>
+						<button onClick={duplicateContextItems}>Duplicar <span>Ctrl + D</span></button>
+						<button onClick={deleteContextItems}>Eliminar <span>⌫</span></button>
+						<div className="board-context-divider" />
+						<button disabled>Copiar como <b>›</b></button>
+						<button disabled>Exportar como <b>›</b></button>
+						<button disabled>Descargar original</button>
+						<div className="board-context-divider" />
+						<button onClick={selectAllContextItems}>Seleccionar todo <span>Ctrl + A</span></button>
+					</div>
 				)}
 				{textEdit && (
 					<textarea
@@ -1438,6 +1839,8 @@ function BoardItemNode({
 	hidden,
 	onSelect,
 	onRegister,
+	onDragStart,
+	onDragMove,
 	onDragEnd,
 	onTransformEnd,
 	onTextEditStart,
@@ -1447,8 +1850,10 @@ function BoardItemNode({
 	item: ReturnType<typeof getBoardPageRenderItems>[number]
 	tool: Tool
 	hidden: boolean
-	onSelect: () => void
+	onSelect: (additive: boolean) => void
 	onRegister: (node: Konva.Node | null) => void
+	onDragStart: () => void
+	onDragMove: () => void
 	onDragEnd: () => void
 	onTransformEnd: () => void
 	onTextEditStart: () => void
@@ -1464,8 +1869,10 @@ function BoardItemNode({
 		scaleX: item.scaleX,
 		scaleY: item.scaleY,
 		draggable: tool === 'select' && item.draggable,
-		onClick: tool === 'select' ? onSelect : undefined,
-		onTap: tool === 'select' ? onSelect : undefined,
+		onClick: tool === 'select' ? (event: Konva.KonvaEventObject<MouseEvent>) => onSelect(event.evt.shiftKey) : undefined,
+		onTap: tool === 'select' ? (event: Konva.KonvaEventObject<TouchEvent>) => onSelect(event.evt.shiftKey) : undefined,
+		onDragStart,
+		onDragMove,
 		onDragEnd,
 		onTransformEnd,
 		ref: onRegister,
@@ -1519,12 +1926,12 @@ function BoardItemNode({
 					fill={item.fill}
 					align={item.align}
 					onClick={(event) => {
-						common.onClick?.()
+						common.onClick?.(event)
 						event.cancelBubble = true
 						dispatchRpgTextClick(item)
 					}}
 					onTap={(event) => {
-						common.onTap?.()
+						common.onTap?.(event)
 						event.cancelBubble = true
 						dispatchRpgTextClick(item)
 					}}
@@ -1562,8 +1969,10 @@ type BoardNodeCommon = {
 	scaleX: number
 	scaleY: number
 	draggable: boolean
-	onClick: (() => void) | undefined
-	onTap: (() => void) | undefined
+	onClick: ((event: Konva.KonvaEventObject<MouseEvent>) => void) | undefined
+	onTap: ((event: Konva.KonvaEventObject<TouchEvent>) => void) | undefined
+	onDragStart: () => void
+	onDragMove: () => void
 	onDragEnd: () => void
 	onTransformEnd: () => void
 	ref: (node: Konva.Node | null) => void
@@ -1832,6 +2241,35 @@ function BoardBookmarkNode({
 			/>
 		</Group>
 	)
+}
+
+function SelectionBoxPreview({ box }: { box: SelectionBox }) {
+	return (
+		<Rect
+			x={Math.min(box.start.x, box.current.x)}
+			y={Math.min(box.start.y, box.current.y)}
+			width={Math.abs(box.current.x - box.start.x)}
+			height={Math.abs(box.current.y - box.start.y)}
+			fill="rgba(59, 130, 246, 0.12)"
+			stroke="#2563eb"
+			strokeWidth={1}
+			dash={[6, 4]}
+			listening={false}
+		/>
+	)
+}
+
+function getItemWidth(item: BoardItem): number {
+	if ('width' in item && typeof item.width === 'number') return item.width
+	if (item.type === 'line') return Math.max(1, ...item.points.filter((_, index) => index % 2 === 0))
+	return 1
+}
+
+function getItemHeight(item: BoardItem): number {
+	if ('height' in item && typeof item.height === 'number') return item.height
+	if (item.type === 'text') return item.fontSize * 1.5
+	if (item.type === 'line') return Math.max(1, ...item.points.filter((_, index) => index % 2 === 1))
+	return 1
 }
 
 function DraftPreview({ draft }: { draft: Draft }) {

@@ -89,8 +89,8 @@ export function KonvaRpgPanel({
 	const [diceResult, setDiceResult] = useState<RpgRoll | null>(null)
 	const [participant, setParticipant] = useState('')
 	const [enemyName, setEnemyName] = useState('')
-	const [enemyHp, setEnemyHp] = useState(12)
-	const [enemyAc, setEnemyAc] = useState(12)
+	const [enemyHp, setEnemyHp] = useState('')
+	const [enemyAc, setEnemyAc] = useState('')
 	const [imageBusy, setImageBusy] = useState<string | null>(null)
 	const [imageError, setImageError] = useState<string | null>(null)
 	const [characterName, setCharacterName] = useState('')
@@ -385,7 +385,7 @@ export function KonvaRpgPanel({
 		})
 	}
 
-	async function setEnemyImage(enemy: RpgEnemy, file: File) {
+	const setEnemyImage = useCallback(async (enemy: RpgEnemy, file: File) => {
 		if (!boardApi) return
 		if (!file.type.startsWith('image/')) {
 			setImageError('El archivo debe ser una imagen.')
@@ -402,7 +402,7 @@ export function KonvaRpgPanel({
 			if (!token) throw new Error('No se encontró la ficha del enemigo en la pizarra.')
 			const width = getItemWidth(token)
 			const height = getItemHeight(token)
-			const imageId = latestEnemy.canvasImageShapeId ?? createBoardId('item')
+			const imageId = token.id
 			const imageItem: BoardItem = {
 				id: imageId,
 				pageId: token.pageId,
@@ -410,24 +410,28 @@ export function KonvaRpgPanel({
 				x: token.x,
 				y: token.y,
 				rotation: token.rotation,
-				scaleX: 1,
-				scaleY: 1,
-				zIndex: token.zIndex + 1,
-				isLocked: true,
+				scaleX: token.scaleX,
+				scaleY: token.scaleY,
+				zIndex: token.zIndex,
+				// An enemy image replaces the movable token, so it must remain draggable.
+				isLocked: false,
 				src,
 				width,
 				height,
 				altText: latestEnemy.name,
 			}
-			if (latestEnemy.canvasImageShapeId && boardApi.getItem(imageId)) {
-				boardApi.updateItem(imageId, () => imageItem)
-			} else {
-				boardApi.addItem(imageItem)
+			if (
+				latestEnemy.canvasImageShapeId &&
+				latestEnemy.canvasImageShapeId !== token.id &&
+				boardApi.getItem(latestEnemy.canvasImageShapeId)
+			) {
+				boardApi.deleteItem(latestEnemy.canvasImageShapeId)
 			}
+			boardApi.updateItem(token.id, () => imageItem)
 			save({
 				...current,
 				enemies: current.enemies.map((item) =>
-					item.id === enemy.id ? { ...item, imageSrc: src, canvasImageShapeId: imageId } : item
+					item.id === enemy.id ? { ...item, imageSrc: src, canvasImageShapeId: undefined } : item
 				),
 			})
 		} catch (error) {
@@ -435,7 +439,31 @@ export function KonvaRpgPanel({
 		} finally {
 			setImageBusy(null)
 		}
-	}
+	}, [boardApi, save])
+
+	useEffect(() => {
+		if (!boardApi) return
+		const handlePaste = (event: ClipboardEvent) => {
+			if (
+				event.target instanceof HTMLElement &&
+				event.target.closest('input, textarea, select, [contenteditable="true"]')
+			) {
+				return
+			}
+			const target = selectedTargetRef.current()
+			if (!target || target.type !== 'enemy') return
+			const file = Array.from(event.clipboardData?.items ?? [])
+				.map((item) => item.getAsFile())
+				.find((item): item is File => item?.type.startsWith('image/') ?? false)
+			const enemy = campaignRef.current?.enemies.find((item) => item.id === target.id)
+			if (!file || !enemy) return
+			event.preventDefault()
+			event.stopImmediatePropagation()
+			void setEnemyImage(enemy, file)
+		}
+		window.addEventListener('paste', handlePaste, true)
+		return () => window.removeEventListener('paste', handlePaste, true)
+	}, [boardApi, setEnemyImage])
 
 	function editMacro(macro: RpgMacro) {
 		setEditingMacroId(macro.id)
@@ -1306,7 +1334,8 @@ function updateOverlayPosition(
 	) {
 		return
 	}
-	boardApi.updateItem(itemId, (current) => {
+	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
+	updateItem(itemId, (current) => {
 		if (
 			current.type === 'rectangle' ||
 			current.type === 'ellipse' ||
@@ -1325,7 +1354,8 @@ function updateOverlayText(boardApi: BoardApi, itemId: string | undefined, text:
 	if (!itemId) return
 	const item = boardApi.getItem(itemId)
 	if (item?.type !== 'text' || item.text === text) return
-	boardApi.updateItem(itemId, (current) =>
+	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
+	updateItem(itemId, (current) =>
 		current.type === 'text' ? { ...current, text } : current
 	)
 }
@@ -1334,7 +1364,8 @@ function updateOverlayFill(boardApi: BoardApi, itemId: string | undefined, fill:
 	if (!itemId) return
 	const item = boardApi.getItem(itemId)
 	if (item?.type !== 'rectangle' || item.fill === fill) return
-	boardApi.updateItem(itemId, (current) =>
+	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
+	updateItem(itemId, (current) =>
 		current.type === 'rectangle' ? { ...current, fill, stroke: fill } : current
 	)
 }
