@@ -3,6 +3,19 @@ import type { CustomRecordInfo } from '@tldraw/tlschema'
 
 export const RPG_CAMPAIGN_ID = 'rpg_campaign:campaign'
 
+export function createInitialRpgCampaign(): RpgCampaignRecord {
+	return {
+		id: RPG_CAMPAIGN_ID,
+		typeName: 'rpg_campaign',
+		initiative: [],
+		currentTurn: 0,
+		enemies: [],
+		macros: [],
+		history: [],
+		characters: [],
+	}
+}
+
 export interface RpgEnemy {
 	id: string
 	canvasShapeId?: string

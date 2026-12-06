@@ -1,5 +1,23 @@
 # TlDungeons
 
+## Migración de tldraw a Konva
+
+El proyecto está migrando progresivamente el editor de pizarra de **tldraw** a
+**Konva** mediante React y `react-konva`. La implementación nueva mantiene una
+experiencia colaborativa, pero usa un modelo propio (`BoardDocument`) y
+sincronización Yjs. Ambas rutas se mantienen en paralelo mientras se validan
+las salas existentes.
+
+- **Ruta nueva (Konva):** `/board/:roomId`.
+- **Ruta heredada (tldraw):** `/:roomId`.
+- **Documentación técnica:** [Docs/MIGRACION_KONVA.md](./Docs/MIGRACION_KONVA.md).
+
+La ruta Konva incluye pizarra, páginas, formas, texto, imágenes, vídeos,
+presencia, reconexión, persistencia Yjs y panel RPG. Los documentos guardados
+por tldraw no son automáticamente compatibles con `BoardDocument`; la
+conversión de salas existentes debe hacerse de forma explícita antes de retirar
+la ruta heredada.
+
 TlDungeons es una pizarra colaborativa basada en tldraw con un compañero de rol integrado. Cada sala comparte la pizarra y los datos de la partida en tiempo real para que el grupo pueda dibujar, gestionar enemigos y consultar las tiradas desde la misma URL.
 
 ## Funciones
@@ -18,10 +36,29 @@ Se necesita Node.js compatible con las versiones instaladas en `package.json` pa
 
 ```bash
 npm install
-npm run dev
 ```
 
-Vite muestra la URL local al iniciar (normalmente `http://localhost:5173`). La ruta `/` redirige a una sala local guardada en el navegador. Para compartir una partida, comparte su URL `/<roomId>`; todos los participantes que abran la misma ruta se conectan a la misma sala.
+Vite muestra la URL local al iniciar (normalmente `http://localhost:5173`).
+Ejecuta los comandos desde `tldungeons/`:
+
+```bash
+# Versión nueva basada en Konva (por defecto)
+npm run dev
+
+# Versión heredada basada en tldraw
+npm run tld
+```
+
+Para probar la versión **Konva**, abre:
+
+```text
+http://localhost:5173/board/test-room
+```
+
+`test-room` es solo un ejemplo: sustitúyelo por el `roomId` que quieras
+compartir. Todos los participantes deben abrir la misma ruta `/board/<roomId>`.
+Al ejecutar `npm run tld`, la raíz `/` redirige a la ruta heredada
+`/<roomId>`.
 
 Comandos disponibles:
 
@@ -32,12 +69,21 @@ npm run preview  # sirve localmente la compilación
 
 ## Arquitectura y sincronización
 
-- `client/main.tsx` configura las rutas: `/` y `/:roomId`.
-- `client/pages/Room.tsx` conecta tldraw con el servicio de sincronización, registra el tipo de dato RPG y conecta el pegado de imágenes con el panel.
+Las referencias a `Room.tsx`, `RpgPanel.tsx` y `TldrawDurableObject.ts` que
+aparecen más abajo describen la ruta heredada. Para la migración activa usa
+`KonvaRoom`, `Konva/BoardEditor`, `useYjsBoard` y `BoardYjsDurableObject`.
+Esto permite mantener el cliente anterior disponible durante el cambio sin
+mezclar los formatos de documento.
+
+- `client/main.tsx` configura la ruta heredada `/:roomId` y la ruta nueva de Konva `/board/:roomId`.
+- `client/pages/Room.tsx` mantiene la integración heredada de tldraw.
+- `client/pages/KonvaRoom.tsx` monta el editor Konva y el panel RPG.
+- `Konva/BoardEditor.tsx` implementa la escena y la interacción de la pizarra.
+- `client/useYjsBoard.ts` sincroniza el `BoardDocument` y la campaña RPG mediante Yjs.
 - `client/RpgPanel.tsx` implementa los controles RPG, la creación y sincronización de fichas de enemigo y las capas de CA/HP de la pizarra.
 - `shared/rpgData.ts` define y valida los datos compartidos de campaña, enemigos, macros, iniciativa e historial.
-- `client/multiplayerAssetStore.tsx` conecta la carga de assets de tldraw con el Worker.
-- `worker/worker.ts` expone las rutas HTTP; `worker/TldrawDurableObject.ts` mantiene las salas; `worker/assetUploads.ts` gestiona las cargas y descargas.
+- `client/multiplayerAssetStore.tsx` conecta la carga de assets de la ruta heredada tldraw con el Worker.
+- `worker/worker.ts` expone las rutas HTTP; los Durable Objects correspondientes mantienen las salas tldraw y Konva; `worker/assetUploads.ts` gestiona las cargas y descargas.
 
 Cada sala se identifica por `roomId`. En el backend actual, el Worker dirige la conexión WebSocket a un Durable Object de Cloudflare; este guarda el documento compartido en su almacenamiento SQLite y distribuye los cambios a los participantes. La campaña RPG se registra como un custom record de ámbito documento dentro del mismo store sincronizado, de modo que no tiene un almacenamiento separado de la pizarra.
 
@@ -55,7 +101,9 @@ Al entrar en la misma URL, el cliente de [client/pages/Room.tsx](./client/pages/
 
 ### Desarrollo y despliegue actual
 
-- **Desarrollo (`npm run dev`):** el frontend y el Worker de desarrollo se ejecutan en el ordenador anfitrión. `localhost` solo es accesible desde ese ordenador; el script Vite usa `--host`, así que otros dispositivos de la LAN pueden probarlo mediante la IP del anfitrión si el firewall lo permite. Todos deben abrir esa misma dirección y el mismo `roomId`.
+- **Desarrollo Konva (`npm run dev`):** arranca Vite en modo `konva` y la raíz redirige a `/board/<roomId>`.
+- **Desarrollo tldraw (`npm run tld`):** arranca Vite en modo `tld` y la raíz redirige a `/<roomId>`.
+- En ambos casos `localhost` solo es accesible desde el ordenador anfitrión; el script Vite usa `--host`, así que otros dispositivos de la LAN pueden probarlo mediante la IP del anfitrión si el firewall lo permite. Todos deben abrir esa misma dirección y el mismo `roomId`.
 - **Cloudflare (actual):** la producción usa Worker, Durable Objects y R2. La configuración actual de `wrangler.toml` conserva el dominio y los nombres de buckets de la plantilla y debe configurarse con recursos propios antes de desplegar.
 - **WireGuard (posible alternativa futura):** no forma parte del despliegue actual; requeriría reemplazar el backend y almacenamiento de Cloudflare por servicios autoalojados.
 - **Invitaciones:** actualmente se comparte el enlace manualmente con **Copy link**. No hay cuentas, envío de invitaciones, sala de espera ni gestión de miembros.

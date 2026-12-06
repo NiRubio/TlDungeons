@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { BoardEditor } from '../../Konva/BoardEditor'
+import type { BoardApi } from '../boardApi'
+import { KonvaRpgPanel } from '../KonvaRpgPanel'
+import { useYjsBoard } from '../useYjsBoard'
+
+/** Entry point for the migrated Konva room at `/board/:roomId`. */
+export function KonvaRoom() {
+	const { roomId = '' } = useParams<{ roomId: string }>()
+	return <BoardRoom key={roomId} roomId={roomId} />
+}
+
+export function BoardRoom({ roomId }: { roomId: string }) {
+	const [boardApi, setBoardApi] = useState<BoardApi | null>(null)
+	const {
+		document,
+		campaign,
+		synced,
+		status,
+		participants,
+		connectionError,
+		updateDocument,
+		updateCampaign,
+	} = useYjsBoard(roomId)
+
+	return (
+		<div className="RoomWrapper KonvaRoom">
+			<header className="RoomWrapper-header">
+				<span aria-label={`Estado de conexión: ${status}`}>
+					{status === 'connected' ? '● Conectado' : '◌ Reconectando'}
+				</span>
+				<strong>Sala Konva: {roomId}</strong>
+				<span aria-live="polite">
+					{participants.length} participante{participants.length === 1 ? '' : 's'}
+				</span>
+			</header>
+			{connectionError && <div role="alert">{connectionError}</div>}
+			<div className="RoomWrapper-content KonvaRoom-content">
+				{synced ? (
+					<>
+						<BoardEditor
+							sharedDocument={document}
+							onDocumentChange={updateDocument}
+							onBoardApiReady={setBoardApi}
+						/>
+						<KonvaRpgPanel
+							boardApi={boardApi}
+							campaign={campaign}
+							connectionStatus={status}
+							roomId={roomId}
+							updateCampaign={updateCampaign}
+						/>
+					</>
+				) : (
+					<div role="status">Conectando a la pizarra…</div>
+				)}
+			</div>
+		</div>
+	)
+}

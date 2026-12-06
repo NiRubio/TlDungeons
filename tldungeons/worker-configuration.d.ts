@@ -4,6 +4,9 @@
 declare namespace Cloudflare {
 	interface Env {
 		TLDRAW_DURABLE_OBJECT: DurableObjectNamespace<import('./worker/worker').TldrawDurableObject>
+		BOARD_YJS_DURABLE_OBJECT: DurableObjectNamespace<
+			import('./worker/worker').BoardYjsDurableObject
+		>
 		TLDRAW_BUCKET: R2Bucket
 	}
 }

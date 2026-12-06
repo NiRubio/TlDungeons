@@ -1,5 +1,5 @@
 import { CollapsibleSection } from './CollapsibleSection'
-import { CA_IMAGE_SRC } from './rpgEnemyCanvas'
+import { CA_IMAGE_SRC } from './rpgAssets'
 import { RPG_ABILITIES, RpgAbility, RpgEnemy, RpgCondition } from '../shared/rpgData'
 
 interface RpgEnemySectionProps {

@@ -20,13 +20,20 @@ directory = "./dist/client"
 
 # Set up the durable object used for each tldraw room
 [durable_objects]
-bindings = [{ name = "TLDRAW_DURABLE_OBJECT", class_name = "TldrawDurableObject" }]
+bindings = [
+	{ name = "TLDRAW_DURABLE_OBJECT", class_name = "TldrawDurableObject" },
+	{ name = "BOARD_YJS_DURABLE_OBJECT", class_name = "BoardYjsDurableObject" },
+]
 
 # Durable objects require migrations to create/modify/delete them
 # Using new_sqlite_classes for SQLite-backed storage
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TldrawDurableObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["BoardYjsDurableObject"]
 
 # Template R2 buckets; configure private project buckets before deployment.
 # Room data is stored in Durable Object SQLite storage.
