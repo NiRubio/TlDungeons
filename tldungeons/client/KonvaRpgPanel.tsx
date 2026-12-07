@@ -54,6 +54,7 @@ interface KonvaRpgPanelProps {
 	connectionStatus: 'connecting' | 'connected' | 'reconnecting'
 	roomId: string
 	updateCampaign: (campaign: RpgCampaignRecord) => void
+	setOverlayItems: (items: BoardItem[]) => void
 }
 
 const initialAbilityScores: Record<RpgAbility, number> = {
@@ -80,6 +81,7 @@ export function KonvaRpgPanel({
 	connectionStatus,
 	roomId,
 	updateCampaign,
+	setOverlayItems,
 }: KonvaRpgPanelProps) {
 	const [panelOpen, setPanelOpen] = useState(true)
 	const [playerName, setPlayerName] = useState(
@@ -122,7 +124,7 @@ export function KonvaRpgPanel({
 	const playerNameRef = useRef(playerName)
 	const pendingMacroIdRef = useRef(pendingMacroId)
 	const lastShownRollId = useRef<string | null>(null)
-	const selectedTargetRef = useRef<() => { type: RpgCombatTargetType; id: string } | undefined>(
+	const selectedTargetRef = useRef<(itemId?: string) => { type: RpgCombatTargetType; id: string } | undefined>(
 		() => undefined
 	)
 	const resolveMacroAgainstTargetRef = useRef<
@@ -206,7 +208,6 @@ export function KonvaRpgPanel({
 		const hp = Math.max(0, Number(enemyHp) || 0)
 		const enemy: RpgEnemy = {
 			id,
-			canvasShapeId: tokenId,
 			name: enemyName.trim(),
 			hp,
 			maxHp: hp,
@@ -228,10 +229,10 @@ export function KonvaRpgPanel({
 			fill: '#f97316',
 			stroke: '#c2410c',
 			strokeWidth: 2,
+			rpgEntityId: id,
 		}
-		const overlays = createEnemyOverlays(enemy, token, boardApi)
-		boardApi.addItems([token, ...overlays.items])
-		save({ ...current, enemies: [...current.enemies, { ...enemy, ...overlays.ids }] })
+		boardApi.addItem(token)
+		save({ ...current, enemies: [...current.enemies, enemy] })
 		setEnemyName('')
 	}
 
@@ -333,9 +334,6 @@ export function KonvaRpgPanel({
 	function removeCondition(type: RpgCombatTargetType, targetId: string, condition: RpgCondition) {
 		const current = campaignRef.current
 		if (!current) return
-		if (condition.canvasShapeId && boardApi?.getItem(condition.canvasShapeId)) {
-			boardApi.deleteItem(condition.canvasShapeId)
-		}
 		if (type === 'enemy') {
 			save({
 				...current,
@@ -363,9 +361,10 @@ export function KonvaRpgPanel({
 	function removeEnemy(enemy: RpgEnemy) {
 		const current = campaignRef.current
 		if (!current) return
-		for (const id of getEnemyItemIds(enemy)) {
-			if (id && boardApi?.getItem(id)) boardApi.deleteItem(id)
-		}
+		const token = boardApi?.getDocument().items.find(
+			(item) => item.rpgEntityId === enemy.id || item.id === enemy.canvasShapeId
+		)
+		if (token) boardApi?.deleteItem(token.id)
 		save({ ...current, enemies: current.enemies.filter((item) => item.id !== enemy.id) })
 	}
 
@@ -374,11 +373,6 @@ export function KonvaRpgPanel({
 		if (!current) return
 		const character = current.characters?.find((item) => item.id === characterId)
 		if (!character) return
-		for (const effect of character.effects ?? []) {
-			if (effect.canvasShapeId && boardApi?.getItem(effect.canvasShapeId)) {
-				boardApi.deleteItem(effect.canvasShapeId)
-			}
-		}
 		save({
 			...current,
 			characters: (current.characters ?? []).filter((item) => item.id !== characterId),
@@ -398,7 +392,9 @@ export function KonvaRpgPanel({
 			const current = campaignRef.current
 			const latestEnemy = current?.enemies.find((item) => item.id === enemy.id)
 			if (!current || !latestEnemy) return
-			const token = latestEnemy.canvasShapeId ? boardApi.getItem(latestEnemy.canvasShapeId) : undefined
+		const token = boardApi.getDocument().items.find(
+			(item) => item.rpgEntityId === latestEnemy.id || item.id === latestEnemy.canvasShapeId
+		)
 			if (!token) throw new Error('No se encontró la ficha del enemigo en la pizarra.')
 			const width = getItemWidth(token)
 			const height = getItemHeight(token)
@@ -420,18 +416,11 @@ export function KonvaRpgPanel({
 				height,
 				altText: latestEnemy.name,
 			}
-			if (
-				latestEnemy.canvasImageShapeId &&
-				latestEnemy.canvasImageShapeId !== token.id &&
-				boardApi.getItem(latestEnemy.canvasImageShapeId)
-			) {
-				boardApi.deleteItem(latestEnemy.canvasImageShapeId)
-			}
 			boardApi.updateItem(token.id, () => imageItem)
 			save({
 				...current,
 				enemies: current.enemies.map((item) =>
-					item.id === enemy.id ? { ...item, imageSrc: src, canvasImageShapeId: undefined } : item
+					item.id === enemy.id ? { ...item, imageSrc: src } : item
 				),
 			})
 		} catch (error) {
@@ -541,20 +530,9 @@ export function KonvaRpgPanel({
 
 	function targetForItemId(itemId: string | undefined) {
 		const current = campaignRef.current
-		if (!current || !itemId) return undefined
-		const enemy = current.enemies.find(
-			(item) =>
-				[
-					item.canvasShapeId,
-					item.canvasImageShapeId,
-					item.canvasGroupId,
-					item.canvasNameShapeId,
-					item.canvasAcImageShapeId,
-					item.canvasAcValueShapeId,
-					item.canvasHpTextShapeId,
-					item.canvasHpBarBackgroundShapeId,
-					item.canvasHpBarFillShapeId,
-				].includes(itemId)
+		if (!current || !itemId || !boardApi) return undefined
+		const enemy = current.enemies.find((item) =>
+			boardApi.getDocument().items.some((boardItem) => boardItem.id === itemId && boardItem.rpgEntityId === item.id)
 		)
 		if (enemy) return { type: 'enemy' as const, id: enemy.id }
 		const character = current.characters?.find((item) => item.canvasShapeId === itemId)
@@ -626,7 +604,7 @@ export function KonvaRpgPanel({
 					if (hpUpdate) next = hpUpdate.campaign
 					next = addHistory(
 						next,
-						`${macro.name}: ${target.name} ${critical ? 'recibió' : 'recibió'} ${damage} de daño`
+						`${macro.name}: ${target.name} recibió ${damage} de daño`
 					)
 				}
 				next = addCombatFeedback(next, critical ? 'critical' : hit ? 'hit' : 'miss', target.name)
@@ -734,73 +712,31 @@ export function KonvaRpgPanel({
 		if (!boardApi) return
 		const synchronizeOverlays = () => {
 			const current = campaignRef.current
-			if (!current) return
+			if (!current) return setOverlayItems([])
+			const nextOverlays: BoardItem[] = []
 			for (const enemy of current.enemies) {
-				const token = enemy.canvasShapeId ? boardApi.getItem(enemy.canvasShapeId) : undefined
+				const token = boardApi.getDocument().items.find(
+					(item) => item.rpgEntityId === enemy.id || item.id === enemy.canvasShapeId
+				)
 				if (!token) continue
 				const width = getItemWidth(token)
 				const height = getItemHeight(token)
 				const hpRatio =
 					enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
-				updateOverlayPosition(boardApi, enemy.canvasNameShapeId, token.x, token.y + height + 3, width)
-				updateOverlayPosition(boardApi, enemy.canvasAcValueShapeId, token.x + width - 58, token.y + 5)
-				updateOverlayText(boardApi, enemy.canvasNameShapeId, enemy.name)
-				updateOverlayText(boardApi, enemy.canvasAcValueShapeId, `CA ${enemy.ac}`)
-				updateOverlayPosition(
-					boardApi,
-					enemy.canvasHpTextShapeId,
-					token.x + 8,
-					token.y + height - 31,
-					width - 16
-				)
-				updateOverlayText(
-					boardApi,
-					enemy.canvasHpTextShapeId,
-					enemy.hp === 0 ? '☠ Derrotado' : `${enemy.hp}/${enemy.maxHp} HP`
-				)
-				updateOverlayPosition(
-					boardApi,
-					enemy.canvasHpBarBackgroundShapeId,
-					token.x + 8,
-					token.y + height - 7,
-					width - 16
-				)
-				updateOverlayPosition(
-					boardApi,
-					enemy.canvasHpBarFillShapeId,
-					token.x + 8,
-					token.y + height - 7,
-					Math.max(0.1, (width - 16) * hpRatio)
-				)
-				updateOverlayFill(boardApi, enemy.canvasHpBarFillShapeId, getHpColor(hpRatio))
-				if (enemy.canvasImageShapeId) {
-					updateOverlayPosition(boardApi, enemy.canvasImageShapeId, token.x, token.y, width, height)
-				}
-				for (const [index, condition] of (enemy.effects ?? []).entries()) {
-					updateOverlayPosition(
-						boardApi,
-						condition.canvasShapeId,
-						token.x,
-						token.y - (index + 1) * 28
-					)
-				}
+				nextOverlays.push(...createEnemyOverlays(enemy, token, width, height, hpRatio))
+				nextOverlays.push(...createConditionOverlays(enemy.id, enemy.effects ?? [], token))
 			}
 			for (const character of current.characters ?? []) {
-				const token = boardApi.getItem(character.canvasShapeId)
-				if (!token) continue
-				for (const [index, condition] of (character.effects ?? []).entries()) {
-					updateOverlayPosition(
-						boardApi,
-						condition.canvasShapeId,
-						token.x,
-						token.y - (index + 1) * 28
-					)
-				}
+				const token = boardApi.getDocument().items.find(
+					(item) => item.id === character.canvasShapeId || item.rpgEntityId === character.id
+				)
+				if (token) nextOverlays.push(...createConditionOverlays(character.id, character.effects ?? [], token))
 			}
+			setOverlayItems(nextOverlays)
 		}
 		synchronizeOverlays()
 		return boardApi.subscribe(synchronizeOverlays)
-	}, [boardApi, campaign])
+	}, [boardApi, campaign, setOverlayItems])
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -843,9 +779,9 @@ export function KonvaRpgPanel({
 				return
 			}
 			if (action?.type === 'attack') {
-				const target =
-					targetForItemId(typeof detail.itemId === 'string' ? detail.itemId : undefined) ??
-					selectedTargetRef.current()
+				const target = selectedTargetRef.current(
+					typeof detail.itemId === 'string' ? detail.itemId : undefined
+				)
 				if (target) {
 					resolveMacroAgainstTargetRef.current(action.macro.id, target.type, target.id)
 				} else if (current) {
@@ -1148,15 +1084,14 @@ export function KonvaRpgPanel({
 
 function createEnemyOverlays(
 	enemy: RpgEnemy,
-	token: BoardRectangleItem,
-	boardApi: BoardApi
-): { ids: Partial<Pick<RpgEnemy, 'canvasNameShapeId' | 'canvasAcValueShapeId' | 'canvasHpTextShapeId' | 'canvasHpBarBackgroundShapeId' | 'canvasHpBarFillShapeId'>>; items: BoardItem[] } {
-	const pageId = boardApi.getActivePageId()
-	const width = token.width
-	const height = token.height
-	const hpRatio = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0
+	token: BoardItem,
+	width: number,
+	height: number,
+	hpRatio: number
+): BoardItem[] {
+	const pageId = token.pageId
 	const name = makeTextItem(
-		createBoardId('item'),
+		`overlay:${enemy.id}:name`,
 		pageId,
 		token.x,
 		token.y + height + 3,
@@ -1165,7 +1100,7 @@ function createEnemyOverlays(
 		width
 	)
 	const ac = makeTextItem(
-		createBoardId('item'),
+		`overlay:${enemy.id}:ac`,
 		pageId,
 		token.x + width - 58,
 		token.y + 5,
@@ -1174,7 +1109,7 @@ function createEnemyOverlays(
 		54
 	)
 	const hpText = makeTextItem(
-		createBoardId('item'),
+		`overlay:${enemy.id}:hp`,
 		pageId,
 		token.x + 8,
 		token.y + height - 31,
@@ -1182,8 +1117,8 @@ function createEnemyOverlays(
 		'#ffffff',
 		width - 16
 	)
-	const barBackgroundId = createBoardId('item')
-	const barFillId = createBoardId('item')
+	const barBackgroundId = `overlay:${enemy.id}:hp-background`
+	const barFillId = `overlay:${enemy.id}:hp-fill`
 	const barBackground = createRectangleItem(
 		barBackgroundId,
 		pageId,
@@ -1202,16 +1137,25 @@ function createEnemyOverlays(
 		4,
 		getHpColor(hpRatio)
 	)
-	return {
-		ids: {
-			canvasNameShapeId: name.id,
-			canvasAcValueShapeId: ac.id,
-			canvasHpTextShapeId: hpText.id,
-			canvasHpBarBackgroundShapeId: barBackgroundId,
-			canvasHpBarFillShapeId: barFillId,
-		},
-		items: [name, ac, hpText, barBackground, barFill],
-	}
+	return [name, ac, hpText, barBackground, barFill]
+}
+
+function createConditionOverlays(
+	entityId: string,
+	conditions: RpgCondition[],
+	token: BoardItem
+): BoardItem[] {
+	return conditions.map((condition, index) =>
+		makeTextItem(
+			`overlay:${entityId}:condition:${condition.id}`,
+			token.pageId,
+			token.x,
+			token.y - (index + 1) * 28,
+			condition.name,
+			condition.color,
+			getItemWidth(token)
+		)
+	)
 }
 
 function createRectangleItem(
@@ -1232,7 +1176,7 @@ function createRectangleItem(
 		rotation: 0,
 		scaleX: 1,
 		scaleY: 1,
-		zIndex: Number.MAX_SAFE_INTEGER,
+		zIndex: 0,
 		isLocked: true,
 		width,
 		height,
@@ -1260,7 +1204,7 @@ function makeTextItem(
 		rotation: 0,
 		scaleX: 1,
 		scaleY: 1,
-		zIndex: Number.MAX_SAFE_INTEGER,
+		zIndex: 0,
 		isLocked: true,
 		text,
 		fontSize: 14,
@@ -1311,77 +1255,6 @@ function getItemHeight(item: BoardItem): number {
 		case 'line':
 			return Math.max(1, ...item.points.filter((_, index) => index % 2 === 1))
 	}
-}
-
-function updateOverlayPosition(
-	boardApi: BoardApi,
-	itemId: string | undefined,
-	x: number,
-	y: number,
-	width?: number,
-	height?: number
-) {
-	if (!itemId) return
-	const item = boardApi.getItem(itemId)
-	if (!item) return
-	const nextWidth = width ?? getItemWidth(item)
-	const nextHeight = height ?? getItemHeight(item)
-	if (
-		Math.abs(item.x - x) < 0.5 &&
-		Math.abs(item.y - y) < 0.5 &&
-		Math.abs(getItemWidth(item) - nextWidth) < 0.5 &&
-		Math.abs(getItemHeight(item) - nextHeight) < 0.5
-	) {
-		return
-	}
-	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
-	updateItem(itemId, (current) => {
-		if (
-			current.type === 'rectangle' ||
-			current.type === 'ellipse' ||
-			current.type === 'image' ||
-			current.type === 'video' ||
-			current.type === 'bookmark'
-		) {
-			return { ...current, x, y, width: nextWidth, height: nextHeight }
-		}
-		if (current.type === 'text') return { ...current, x, y, width: nextWidth }
-		return { ...current, x, y }
-	})
-}
-
-function updateOverlayText(boardApi: BoardApi, itemId: string | undefined, text: string) {
-	if (!itemId) return
-	const item = boardApi.getItem(itemId)
-	if (item?.type !== 'text' || item.text === text) return
-	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
-	updateItem(itemId, (current) =>
-		current.type === 'text' ? { ...current, text } : current
-	)
-}
-
-function updateOverlayFill(boardApi: BoardApi, itemId: string | undefined, fill: string) {
-	if (!itemId) return
-	const item = boardApi.getItem(itemId)
-	if (item?.type !== 'rectangle' || item.fill === fill) return
-	const updateItem = boardApi.isDragging() ? boardApi.updateItemTransient : boardApi.updateItem
-	updateItem(itemId, (current) =>
-		current.type === 'rectangle' ? { ...current, fill, stroke: fill } : current
-	)
-}
-
-function getEnemyItemIds(enemy: RpgEnemy): Array<string | undefined> {
-	return [
-		enemy.canvasShapeId,
-		enemy.canvasImageShapeId,
-		enemy.canvasNameShapeId,
-		enemy.canvasAcImageShapeId,
-		enemy.canvasAcValueShapeId,
-		enemy.canvasHpTextShapeId,
-		enemy.canvasHpBarBackgroundShapeId,
-		enemy.canvasHpBarFillShapeId,
-		...(enemy.effects ?? []).map((effect) => effect.canvasShapeId),
-	]
 }
 
 function getHpColor(ratio: number): string {

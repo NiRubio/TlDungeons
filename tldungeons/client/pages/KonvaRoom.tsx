@@ -4,6 +4,7 @@ import { BoardEditor } from '../../Konva/BoardEditor'
 import type { BoardApi } from '../boardApi'
 import { KonvaRpgPanel } from '../KonvaRpgPanel'
 import { useYjsBoard } from '../useYjsBoard'
+import type { BoardItem } from '../../shared/boardData'
 
 /** Entry point for the migrated Konva room at `/board/:roomId`. */
 export function KonvaRoom() {
@@ -13,6 +14,7 @@ export function KonvaRoom() {
 
 export function BoardRoom({ roomId }: { roomId: string }) {
 	const [boardApi, setBoardApi] = useState<BoardApi | null>(null)
+	const [overlayItems, setOverlayItems] = useState<BoardItem[]>([])
 	const {
 		document,
 		campaign,
@@ -22,6 +24,10 @@ export function BoardRoom({ roomId }: { roomId: string }) {
 		connectionError,
 		updateDocument,
 		updateCampaign,
+		undo,
+		redo,
+		canUndo,
+		canRedo,
 	} = useYjsBoard(roomId)
 
 	return (
@@ -43,6 +49,11 @@ export function BoardRoom({ roomId }: { roomId: string }) {
 							sharedDocument={document}
 							onDocumentChange={updateDocument}
 							onBoardApiReady={setBoardApi}
+							overlayItems={overlayItems}
+							onUndo={undo}
+							onRedo={redo}
+							canUndo={canUndo}
+							canRedo={canRedo}
 						/>
 						<KonvaRpgPanel
 							boardApi={boardApi}
@@ -50,6 +61,7 @@ export function BoardRoom({ roomId }: { roomId: string }) {
 							connectionStatus={status}
 							roomId={roomId}
 							updateCampaign={updateCampaign}
+								setOverlayItems={setOverlayItems}
 						/>
 					</>
 				) : (

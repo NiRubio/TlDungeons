@@ -1,15 +1,16 @@
 
-name = "multiplayer-template"
+name = "tldungeons"
 main = "worker/worker.ts"
 compatibility_date = "2025-05-08"
 compatibility_flags = ["nodejs_compat"]
 upload_source_maps = true
 preview_urls = true
 
-# Inherited template deployment: replace its public route and buckets before using it.
-[[routes]]
-pattern = "multiplayer.templates.tldraw.dev"
-custom_domain = true
+# El dominio personalizado queda pendiente hasta que esté disponible.
+# El dominio personalizado queda pendiente. Cuando esté disponible, añadir:
+# [[routes]]
+# pattern = "rpg.example.com"
+# custom_domain = true
 
 [observability]
 enabled = true
@@ -39,5 +40,5 @@ new_sqlite_classes = ["BoardYjsDurableObject"]
 # Room data is stored in Durable Object SQLite storage.
 [[r2_buckets]]
 binding = 'TLDRAW_BUCKET'
-bucket_name = 'multiplayer-template'
-preview_bucket_name = 'multiplayer-template-preview'
+bucket_name = 'tldungeons-assets'
+preview_bucket_name = 'tldungeons-assets-preview'

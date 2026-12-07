@@ -27,6 +27,7 @@ import {
 	createBoardId,
 	createInitialBoardDocument,
 	createInitialBoardViewState,
+	parsePastedBoardItems,
 	type BoardImageItem,
 	type BoardDocument,
 	type BoardItem,
@@ -63,11 +64,6 @@ interface Draft {
 	points: number[]
 }
 
-interface HistoryState {
-	past: BoardDocument[]
-	future: BoardDocument[]
-}
-
 interface TextEditSession {
 	item: BoardTextItem
 	text: string
@@ -79,12 +75,22 @@ interface BoardEditorProps {
 	sharedDocument?: BoardDocument
 	onDocumentChange?: (document: BoardDocument) => void
 	onBoardApiReady?: (api: BoardApi | null) => void
+	overlayItems?: BoardItem[]
+	onUndo?: () => void
+	onRedo?: () => void
+	canUndo?: boolean
+	canRedo?: boolean
 }
 
 export function BoardEditor({
 	sharedDocument,
 	onDocumentChange,
 	onBoardApiReady,
+	overlayItems = [],
+	onUndo,
+	onRedo,
+	canUndo = false,
+	canRedo = false,
 }: BoardEditorProps = {}) {
 	const [initialDocument] = useState(() => sharedDocument ?? createInitialBoardDocument())
 	const [document, setDocument] = useState(initialDocument)
@@ -101,7 +107,6 @@ export function BoardEditor({
 	const [draft, setDraft] = useState<Draft | null>(null)
 	const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null)
 	const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
-	const [history, setHistory] = useState<HistoryState>({ past: [], future: [] })
 	const [pageMenuOpen, setPageMenuOpen] = useState(false)
 	const [workbookMenuOpen, setWorkbookMenuOpen] = useState(false)
 	const [workbookMenuSide, setWorkbookMenuSide] = useState<'left' | 'right'>('right')
@@ -157,7 +162,6 @@ export function BoardEditor({
 		}
 		documentRef.current = sharedDocument
 		setDocument(sharedDocument)
-		setHistory({ past: [], future: [] })
 		setSelectedItemId(null)
 		setSelectedItemIds([])
 	}, [sharedDocument])
@@ -168,6 +172,10 @@ export function BoardEditor({
 	const renderItems = useMemo(
 		() => getBoardPageRenderItems(document, activePage.id),
 		[activePage.id, document]
+	)
+	const renderOverlayItems = useMemo(
+		() => getBoardPageRenderItems({ ...document, items: overlayItems }, activePage.id),
+		[activePage.id, document, overlayItems]
 	)
 	const selectedItem = document.items.find((item) => item.id === selectedItemId)
 	const selectedItems = document.items.filter((item) => selectedItemIds.includes(item.id))
@@ -322,37 +330,17 @@ export function BoardEditor({
 	function commitDocument(nextDocument: BoardDocument) {
 		const currentDocument = documentRef.current
 		if (nextDocument === currentDocument) return
-		setHistory((current) => ({
-			past: [...current.past, currentDocument].slice(-50),
-			future: [],
-		}))
 		documentRef.current = nextDocument
 		setDocument(nextDocument)
 		onDocumentChange?.(nextDocument)
 	}
 
 	function undo() {
-		const previous = history.past[history.past.length - 1]
-		if (!previous) return
-		setHistory({
-			past: history.past.slice(0, -1),
-			future: [document, ...history.future],
-		})
-		documentRef.current = previous
-		setDocument(previous)
-		setSelectedItemId(null)
+		onUndo?.()
 	}
 
 	function redo() {
-		const next = history.future[0]
-		if (!next) return
-		setHistory({
-			past: [...history.past, document].slice(-50),
-			future: history.future.slice(1),
-		})
-		documentRef.current = next
-		setDocument(next)
-		setSelectedItemId(null)
+		onRedo?.()
 	}
 
 	function addWorkbook() {
@@ -672,10 +660,10 @@ export function BoardEditor({
 	async function pasteContextItems() {
 		try {
 			const parsed: unknown = JSON.parse(await navigator.clipboard.readText())
-			if (!Array.isArray(parsed)) return
-			const pasted = parsed
-				.filter((item): item is BoardItem => typeof item === 'object' && item !== null && 'type' in item)
-				.map((item) => ({ ...item, id: createBoardId('item'), pageId: activePage.id, x: item.x + 24, y: item.y + 24 }))
+			const pasted = parsePastedBoardItems(parsed, activePage.id).map((item) => ({
+			...item,
+			id: createBoardId('item'),
+		}))
 			if (pasted.length) commitDocument({ ...documentRef.current, items: [...documentRef.current.items, ...pasted] })
 		} catch {
 			setAssetError('El portapapeles no contiene elementos de la pizarra.')
@@ -1301,14 +1289,6 @@ function handleTransformEnd(itemId: string) {
 		/>
 	)
 
-	const overlayItemIds = new Set(
-		document.items
-			.filter((item) => item.zIndex === Number.MAX_SAFE_INTEGER)
-			.map((item) => item.id)
-	)
-	const regularItems = renderItems.filter((item) => !overlayItemIds.has(item.id))
-	const overlayItems = renderItems.filter((item) => overlayItemIds.has(item.id))
-
 	return (
 		<main className="board-editor">
 			<header className="board-header" ref={headerRef}>
@@ -1469,7 +1449,7 @@ function handleTransformEnd(itemId: string) {
 					active={false}
 					shortcut="Ctrl+Z"
 					label="Deshacer"
-					disabled={history.past.length === 0}
+					disabled={!canUndo}
 					onClick={undo}
 				>
 					<IconUndo />
@@ -1478,7 +1458,7 @@ function handleTransformEnd(itemId: string) {
 					active={false}
 					shortcut="Ctrl+Mayús+Z"
 					label="Rehacer"
-					disabled={history.future.length === 0}
+					disabled={!canRedo}
 					onClick={redo}
 				>
 					<IconRedo />
@@ -1576,12 +1556,12 @@ function handleTransformEnd(itemId: string) {
 					>
 						<Layer>
 							<Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale}>
-								{regularItems.map(renderBoardItem)}
+								{renderItems.map(renderBoardItem)}
 								{selectionBox && <SelectionBoxPreview box={selectionBox} />}
 								{draft && <DraftPreview draft={draft} />}
 							</Group>
 							<Group x={viewport.x} y={viewport.y} scaleX={viewport.scale} scaleY={viewport.scale} listening={false}>
-								{overlayItems.map(renderBoardItem)}
+								{renderOverlayItems.map(renderBoardItem)}
 							</Group>
 							<Transformer
 								ref={transformerRef}

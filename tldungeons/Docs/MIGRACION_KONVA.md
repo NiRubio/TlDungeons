@@ -205,7 +205,7 @@ Solo después de que no haya imports ni uso de sus APIs:
 
 1. Sustituye las referencias de `client/index.css` a `tldraw/tldraw.css`.
 2. Retira `Tldraw`, `useSync`, `Editor`, `TLStore`, `TLRecord`, `TLAssetStore`, IDs/helpers y shapes de tldraw de los archivos del cliente.
-3. Sustituye `@tldraw/validate` y `@tldraw/tlschema` en `shared/rpgData.ts`; elimina el esquema `rpg_condition` acoplado a tldraw.
+3. El modelo compartido de RPG ya no importa `@tldraw/validate` ni `@tldraw/tlschema`; la validación del registro de rollback está aislada en `shared/rpgTldrawSchema.ts`. El esquema `rpg_condition` y la sala heredada siguen acoplados temporalmente a tldraw hasta completar su retirada.
 4. Sustituye `worker/TldrawDurableObject.ts` y elimina el esquema/protocolo de `@tldraw/sync-core`.
 5. Actualiza el binding del Worker y los tipos generados de Cloudflare.
 6. Retira las dependencias directas:

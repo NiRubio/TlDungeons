@@ -25,6 +25,7 @@ interface BoardSocketMessage {
 }
 
 const REMOTE_ORIGIN = Symbol('remote-board-update')
+const LOCAL_ORIGIN = Symbol('local-board-update')
 
 function encodeBytes(bytes: Uint8Array): string {
 	let binary = ''
@@ -38,6 +39,49 @@ function encodeBytes(bytes: Uint8Array): string {
 function decodeBytes(value: string): Uint8Array {
 	const binary = atob(value)
 	return Uint8Array.from(binary, (character) => character.charCodeAt(0))
+}
+
+function migrateLegacyEnemyOverlays(ydoc: Y.Doc): void {
+	const board = readBoardDocument(ydoc)
+	const campaign = readRpgCampaign(ydoc)
+	if (!campaign) return
+
+	const tokenIds = new Map<string, string>()
+	const enemies = campaign.enemies.map((enemy) => {
+		if (enemy.canvasShapeId) tokenIds.set(enemy.canvasShapeId, enemy.id)
+		const rest = { ...enemy }
+		for (const key of [
+			'canvasShapeId',
+			'canvasImageShapeId',
+			'canvasGroupId',
+			'canvasNameShapeId',
+			'canvasAcImageShapeId',
+			'canvasAcValueShapeId',
+			'canvasHpTextShapeId',
+			'canvasHpBarBackgroundShapeId',
+			'canvasHpBarFillShapeId',
+		] as const) delete rest[key]
+		return {
+			...rest,
+			effects: enemy.effects?.map((condition) => {
+				const cleanCondition = { ...condition }
+				delete cleanCondition.canvasShapeId
+				return cleanCondition
+			}),
+		}
+	})
+	const items = board.items
+		.filter((item) => item.zIndex !== Number.MAX_SAFE_INTEGER)
+		.map((item) => {
+			const enemyId = tokenIds.get(item.id)
+			return enemyId ? { ...item, rpgEntityId: enemyId } : item
+		})
+	const changed =
+		JSON.stringify(enemies) !== JSON.stringify(campaign.enemies) ||
+		JSON.stringify(items) !== JSON.stringify(board.items)
+	if (!changed) return
+	writeBoardDocument(ydoc, { ...board, items }, board)
+	writeRpgCampaign(ydoc, { ...campaign, enemies }, campaign)
 }
 
 /**
@@ -55,13 +99,29 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 	const [participants, setParticipants] = useState<BoardParticipant[]>([])
 	const [connectionError, setConnectionError] = useState<string | null>(null)
 	const [synced, setSynced] = useState(false)
+	const [undoState, setUndoState] = useState({ canUndo: false, canRedo: false })
 	const documentRef = useRef(document)
 	const campaignRef = useRef(campaign)
 	const ydocRef = useRef<Y.Doc | null>(null)
+	const undoManagerRef = useRef<Y.UndoManager | null>(null)
 	const clientId = useRef(crypto.randomUUID())
 	const syncedRef = useRef(false)
 	useEffect(() => {
 		const ydoc = new Y.Doc()
+		const undoManager = new Y.UndoManager(
+			[
+				ydoc.getMap('board'),
+				ydoc.getMap('workbooks'),
+				ydoc.getMap('pages'),
+				ydoc.getMap('items'),
+			],
+			{ trackedOrigins: new Set([LOCAL_ORIGIN]) }
+		)
+		const updateUndoState = () =>
+			setUndoState({ canUndo: undoManager.canUndo(), canRedo: undoManager.canRedo() })
+		undoManager.on('stack-item-added', updateUndoState)
+		undoManager.on('stack-item-popped', updateUndoState)
+		undoManagerRef.current = undoManager
 		let hasReceivedInitialSync = false
 		syncedRef.current = false
 		ydocRef.current = ydoc
@@ -122,6 +182,7 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 								writeRpgCampaign(ydoc, createInitialRpgCampaign(), null)
 							}
 						})
+						migrateLegacyEnemyOverlays(ydoc)
 						syncedRef.current = true
 						setSynced(true)
 					}
@@ -199,6 +260,10 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 			socket?.close()
 			ydoc.off('update', handleDocumentUpdate)
 			ydoc.destroy()
+			undoManager.off('stack-item-added', updateUndoState)
+			undoManager.off('stack-item-popped', updateUndoState)
+			undoManager.destroy()
+			undoManagerRef.current = null
 			ydocRef.current = null
 		}
 	}, [displayName, initialDocument, roomId])
@@ -207,14 +272,17 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 		const ydoc = ydocRef.current
 		if (!ydoc || !syncedRef.current) throw new Error('La pizarra todavía no está sincronizada.')
 		const previous = documentRef.current
-		writeBoardDocument(ydoc, next, previous)
+		writeBoardDocument(ydoc, next, previous, LOCAL_ORIGIN)
 	}, [])
 
 	const updateCampaign = useCallback((next: RpgCampaignRecord) => {
 		const ydoc = ydocRef.current
 		if (!ydoc || !syncedRef.current) throw new Error('La pizarra todavía no está sincronizada.')
-		writeRpgCampaign(ydoc, next, campaignRef.current)
+		writeRpgCampaign(ydoc, next, campaignRef.current, LOCAL_ORIGIN)
 	}, [])
+
+	const undo = useCallback(() => undoManagerRef.current?.undo(), [])
+	const redo = useCallback(() => undoManagerRef.current?.redo(), [])
 
 	return {
     document,
@@ -225,5 +293,9 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
     connectionError,
     updateDocument,
     updateCampaign,
+	undo,
+	redo,
+	canUndo: undoState.canUndo,
+	canRedo: undoState.canRedo,
 }
 }

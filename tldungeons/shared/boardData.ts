@@ -18,6 +18,8 @@ export interface BoardPage {
 export interface BoardItemBase {
 	id: string
 	pageId: string
+	/** Optional domain link for a persisted RPG token; derived overlays never use this. */
+	rpgEntityId?: string
 	x: number
 	y: number
 	rotation: number
@@ -169,7 +171,7 @@ export function parseBoardDocument(value: unknown): BoardDocument {
 		parsePage(page, `documento.pages[${index}]`)
 	)
 	const items = record.items.map((item, index) =>
-		parseItem(item, `documento.items[${index}]`)
+		parseBoardItem(item, `documento.items[${index}]`)
 	)
 
 	const ids = new Set<string>()
@@ -223,12 +225,13 @@ function parsePage(value: unknown, path: string): BoardPage {
 	}
 }
 
-function parseItem(value: unknown, path: string): BoardItem {
+export function parseBoardItem(value: unknown, path = 'elemento'): BoardItem {
 	const record = asRecord(value, path)
 	const type = readString(record.type, `${path}.type`)
 	const baseKeys = [
 		'id',
 		'pageId',
+		'rpgEntityId',
 		'x',
 		'y',
 		'rotation',
@@ -253,6 +256,9 @@ function parseItem(value: unknown, path: string): BoardItem {
 	const base: BoardItemBase = {
 		id: readString(record.id, `${path}.id`),
 		pageId: readString(record.pageId, `${path}.pageId`),
+		...(record.rpgEntityId === undefined
+			? {}
+			: { rpgEntityId: readString(record.rpgEntityId, `${path}.rpgEntityId`) }),
 		x: readFiniteNumber(record.x, `${path}.x`),
 		y: readFiniteNumber(record.y, `${path}.y`),
 		rotation: readFiniteNumber(record.rotation, `${path}.rotation`),
@@ -319,7 +325,7 @@ function parseItem(value: unknown, path: string): BoardItem {
 			return {
 				...base,
 				type,
-				src: readString(record.src, `${path}.src`),
+				src: readMediaUrl(record.src, `${path}.src`),
 				width: readPositiveNumber(record.width, `${path}.width`),
 				height: readPositiveNumber(record.height, `${path}.height`),
 				...(record.altText === undefined
@@ -330,12 +336,12 @@ function parseItem(value: unknown, path: string): BoardItem {
 			return {
 				...base,
 				type,
-				src: readString(record.src, `${path}.src`),
+				src: readMediaUrl(record.src, `${path}.src`),
 				width: readPositiveNumber(record.width, `${path}.width`),
 				height: readPositiveNumber(record.height, `${path}.height`),
 				...(record.poster === undefined
 					? {}
-					: { poster: readString(record.poster, `${path}.poster`) }),
+					: { poster: readMediaUrl(record.poster, `${path}.poster`) }),
 			}
 		case 'bookmark': {
 			const url = readString(record.url, `${path}.url`)
@@ -369,6 +375,17 @@ function parseItem(value: unknown, path: string): BoardItem {
 	}
 }
 
+export function parsePastedBoardItems(value: unknown, pageId: string): BoardItem[] {
+	if (!Array.isArray(value)) throw new Error('El portapapeles no contiene una lista de elementos.')
+	const ids = new Set<string>()
+	return value.map((item, index) => {
+		const parsed = parseBoardItem(item, `portapapeles[${index}]`)
+		if (ids.has(parsed.id)) throw new Error(`portapapeles[${index}].id duplicado: ${parsed.id}`)
+		ids.add(parsed.id)
+		return { ...parsed, pageId, x: parsed.x + 24, y: parsed.y + 24 }
+	})
+}
+
 function asRecord(value: unknown, path: string): Record<string, unknown> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		throw new Error(`${path} debe ser un objeto`)
@@ -387,6 +404,19 @@ function readString(value: unknown, path: string, allowEmpty = false): string {
 		throw new Error(`${path} debe ser texto${allowEmpty ? '' : ' no vacío'}`)
 	}
 	return value
+}
+
+function readMediaUrl(value: unknown, path: string): string {
+	const source = readString(value, path)
+	if (source.startsWith('/')) return source
+	if (source.startsWith('data:') || source.startsWith('blob:')) return source
+	try {
+		const url = new URL(source)
+		if (url.protocol === 'http:' || url.protocol === 'https:') return source
+	} catch {
+		// Fall through to the shared validation error below.
+	}
+	throw new Error(`${path} debe ser una URL de recurso válida`)
 }
 
 function readBoolean(value: unknown, path: string): boolean {

@@ -8,7 +8,7 @@ import { multiplayerAssetStore } from '../multiplayerAssetStore'
 import { RpgPanel } from '../RpgPanel'
 import { RpgQuickToolbar } from '../RpgQuickToolbar'
 import { RpgConditionShapeUtil } from '../RpgConditionShape'
-import { rpgCampaignRecordConfig } from '../../shared/rpgData'
+import { rpgCampaignRecordConfig } from '../../shared/rpgTldrawSchema'
 
 const rpgRecords = { rpg_campaign: rpgCampaignRecordConfig }
 const rpgShapeUtils = [...defaultShapeUtils, RpgConditionShapeUtil]

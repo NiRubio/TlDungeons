@@ -12,6 +12,6 @@ const myLocalRoomId = getLocalStorageItem('my-local-room-id') ?? createLocalRoom
 setLocalStorageItem('my-local-room-id', myLocalRoomId)
 
 export function Root() {
-	const roomPath = import.meta.env.MODE === 'konva' ? `/board/${myLocalRoomId}` : `/${myLocalRoomId}`
+	const roomPath = import.meta.env.MODE === 'tld' ? `/${myLocalRoomId}` : `/board/${myLocalRoomId}`
 	return <Navigate to={roomPath} replace />
 }

@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { DurableObject } from 'cloudflare:workers'
 import { AutoRouter, IRequest } from 'itty-router'
+import { validateSharedDocument } from '../shared/boardYjs'
 
 interface BoardSocketAttachment {
 	clientId: string
@@ -103,14 +104,20 @@ export class BoardYjsDurableObject extends DurableObject {
 		try {
 			const clientMessage = parseClientMessage(message)
 			const update = decodeBytes(clientMessage.update)
-			const document = await this.getDocument()
-			Y.applyUpdate(document, update, socket)
-			await this.persistDocument(document)
+			const currentDocument = await this.getDocument()
+			const candidateDocument = new Y.Doc()
+			Y.applyUpdate(candidateDocument, Y.encodeStateAsUpdate(currentDocument))
+			Y.applyUpdate(candidateDocument, update, socket)
+			if (candidateDocument.getMap('board').size || candidateDocument.getMap('rpg').size) {
+				validateSharedDocument(candidateDocument)
+			}
+			await this.persistDocument(candidateDocument)
+			this.document = candidateDocument
 
 			if (clientMessage.type === 'sync') {
 				this.send(socket, {
 					type: 'sync',
-					update: encodeBytes(Y.encodeStateAsUpdate(document)),
+					update: encodeBytes(Y.encodeStateAsUpdate(candidateDocument)),
 				})
 				this.broadcastUpdate(update, socket)
 			} else {

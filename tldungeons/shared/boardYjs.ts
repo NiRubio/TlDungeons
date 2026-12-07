@@ -34,7 +34,8 @@ export function createRoomInitialDocument(roomId: string): BoardDocument {
 export function writeBoardDocument(
 	doc: Y.Doc,
 	next: BoardDocument,
-	previous?: BoardDocument
+	previous?: BoardDocument,
+	origin?: unknown
 ): void {
 	doc.transact(() => {
 		const meta = doc.getMap<unknown>(META_MAP)
@@ -43,7 +44,7 @@ export function writeBoardDocument(
 		syncCollection<BoardWorkbook>(doc.getMap(WORKBOOKS_MAP), next.workbooks, previous?.workbooks)
 		syncCollection<BoardPage>(doc.getMap(PAGES_MAP), next.pages, previous?.pages)
 		syncCollection<BoardItem>(doc.getMap(ITEMS_MAP), next.items, previous?.items)
-	})
+	}, origin)
 }
 
 export function readBoardDocument(doc: Y.Doc): BoardDocument {
@@ -74,10 +75,21 @@ export function readRpgCampaign(doc: Y.Doc): RpgCampaignRecord | null {
 	return campaign
 }
 
+export function validateSharedDocument(doc: Y.Doc): {
+	board: BoardDocument
+	campaign: RpgCampaignRecord
+} {
+	const board = readBoardDocument(doc)
+	const campaign = readRpgCampaign(doc)
+	if (!campaign) throw new Error('El documento compartido no contiene una campaña RPG válida.')
+	return { board, campaign }
+}
+
 export function writeRpgCampaign(
 	doc: Y.Doc,
 	next: RpgCampaignRecord,
-	previous: RpgCampaignRecord | null
+	previous: RpgCampaignRecord | null,
+	origin?: unknown
 ): void {
 	doc.transact(() => {
 		const fields = doc.getMap<unknown>(RPG_MAP)
@@ -91,7 +103,7 @@ export function writeRpgCampaign(
 				fields.set(key, value)
 			}
 		}
-	})
+	}, origin)
 }
 
 function syncCollection<T extends { id: string }>(

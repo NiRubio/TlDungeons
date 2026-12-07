@@ -11,6 +11,8 @@ las salas existentes.
 - **Ruta nueva (Konva):** `/board/:roomId`.
 - **Ruta heredada (tldraw):** `/:roomId`.
 - **Documentación técnica:** [Docs/MIGRACION_KONVA.md](./Docs/MIGRACION_KONVA.md).
+- **Guía de producción:** [Docs/GUIA_DESPLIEGUE_PRODUCCION.md](./Docs/GUIA_DESPLIEGUE_PRODUCCION.md).
+- **Plan de trabajo:** [Docs/TrabajoPdf.md](./Docs/TrabajoPdf.md).
 
 La ruta Konva incluye pizarra, páginas, formas, texto, imágenes, vídeos,
 presencia, reconexión, persistencia Yjs y panel RPG. Los documentos guardados
@@ -48,6 +50,16 @@ npm run dev
 # Versión heredada basada en tldraw
 npm run tld
 ```
+
+El build de producción usa Konva explícitamente:
+
+```bash
+npm run build:konva
+npx wrangler deploy
+```
+
+`npm run build` es un alias de `build:konva`. `npm run build:tld` se conserva
+únicamente para validar temporalmente la ruta heredada.
 
 Para probar la versión **Konva**, abre:
 

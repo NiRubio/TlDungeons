@@ -6,7 +6,10 @@
 	"scripts": {
 		"dev": "vite --host --mode konva",
 		"tld": "vite --host --mode tld",
-		"build": "tsc && vite build",
+		"typecheck": "tsc --noEmit",
+		"build": "npm run build:konva",
+		"build:konva": "tsc && vite build --mode konva",
+		"build:tld": "tsc && vite build --mode tld",
 		"lint": "eslint .",
 		"test": "vitest run",
 		"preview": "vite preview"
