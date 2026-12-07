@@ -39,7 +39,7 @@ describe('getSavingThrowBonus', () => {
 			id: 'player',
 			name: 'Player',
 			playerName: 'Player',
-			canvasShapeId: 'shape:player',
+			boardItemId: 'item:player',
 			hp: 10,
 			maxHp: 10,
 			ac: 12,

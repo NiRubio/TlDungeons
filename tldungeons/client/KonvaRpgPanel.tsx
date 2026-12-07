@@ -208,6 +208,7 @@ export function KonvaRpgPanel({
 		const hp = Math.max(0, Number(enemyHp) || 0)
 		const enemy: RpgEnemy = {
 			id,
+			boardItemId: tokenId,
 			name: enemyName.trim(),
 			hp,
 			maxHp: hp,
@@ -260,7 +261,7 @@ export function KonvaRpgPanel({
 			id: createId('character'),
 			name: characterName.trim(),
 			playerName: playerName.trim() || 'Jugador',
-			canvasShapeId: selected.id,
+			boardItemId: selected.id,
 			hp,
 			maxHp: hp,
 			ac: Math.max(0, Number(characterAc) || 0),
@@ -271,7 +272,7 @@ export function KonvaRpgPanel({
 		const characters = current.characters ?? []
 		const existing = characters.find(
 			(item) =>
-				item.canvasShapeId === selected.id ||
+				item.boardItemId === selected.id ||
 				item.playerName.trim().toLocaleLowerCase() ===
 					character.playerName.trim().toLocaleLowerCase()
 		)
@@ -362,7 +363,7 @@ export function KonvaRpgPanel({
 		const current = campaignRef.current
 		if (!current) return
 		const token = boardApi?.getDocument().items.find(
-			(item) => item.rpgEntityId === enemy.id || item.id === enemy.canvasShapeId
+			(item) => item.rpgEntityId === enemy.id || item.id === enemy.boardItemId
 		)
 		if (token) boardApi?.deleteItem(token.id)
 		save({ ...current, enemies: current.enemies.filter((item) => item.id !== enemy.id) })
@@ -393,7 +394,7 @@ export function KonvaRpgPanel({
 			const latestEnemy = current?.enemies.find((item) => item.id === enemy.id)
 			if (!current || !latestEnemy) return
 		const token = boardApi.getDocument().items.find(
-			(item) => item.rpgEntityId === latestEnemy.id || item.id === latestEnemy.canvasShapeId
+			(item) => item.rpgEntityId === latestEnemy.id || item.id === latestEnemy.boardItemId
 		)
 			if (!token) throw new Error('No se encontró la ficha del enemigo en la pizarra.')
 			const width = getItemWidth(token)
@@ -535,7 +536,9 @@ export function KonvaRpgPanel({
 			boardApi.getDocument().items.some((boardItem) => boardItem.id === itemId && boardItem.rpgEntityId === item.id)
 		)
 		if (enemy) return { type: 'enemy' as const, id: enemy.id }
-		const character = current.characters?.find((item) => item.canvasShapeId === itemId)
+		const character = current.characters?.find(
+			(item) => item.boardItemId === itemId
+		)
 		return character ? { type: 'character' as const, id: character.id } : undefined
 	}
 
@@ -716,7 +719,7 @@ export function KonvaRpgPanel({
 			const nextOverlays: BoardItem[] = []
 			for (const enemy of current.enemies) {
 				const token = boardApi.getDocument().items.find(
-					(item) => item.rpgEntityId === enemy.id || item.id === enemy.canvasShapeId
+					(item) => item.rpgEntityId === enemy.id || item.id === enemy.boardItemId
 				)
 				if (!token) continue
 				const width = getItemWidth(token)
@@ -728,7 +731,7 @@ export function KonvaRpgPanel({
 			}
 			for (const character of current.characters ?? []) {
 				const token = boardApi.getDocument().items.find(
-					(item) => item.id === character.canvasShapeId || item.rpgEntityId === character.id
+					(item) => item.id === character.boardItemId || item.rpgEntityId === character.id
 				)
 				if (token) nextOverlays.push(...createConditionOverlays(character.id, character.effects ?? [], token))
 			}

@@ -19,10 +19,8 @@ enabled = true
 not_found_handling = "single-page-application"
 directory = "./dist/client"
 
-# Set up the durable object used for each tldraw room
 [durable_objects]
 bindings = [
-	{ name = "TLDRAW_DURABLE_OBJECT", class_name = "TldrawDurableObject" },
 	{ name = "BOARD_YJS_DURABLE_OBJECT", class_name = "BoardYjsDurableObject" },
 ]
 
@@ -30,15 +28,10 @@ bindings = [
 # Using new_sqlite_classes for SQLite-backed storage
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["TldrawDurableObject"]
-
-[[migrations]]
-tag = "v2"
 new_sqlite_classes = ["BoardYjsDurableObject"]
 
-# Template R2 buckets; configure private project buckets before deployment.
-# Room data is stored in Durable Object SQLite storage.
+# Assets privados del proyecto y datos de sala en Durable Objects.
 [[r2_buckets]]
-binding = 'TLDRAW_BUCKET'
+binding = 'TLDUNGEONS_BUCKET'
 bucket_name = 'tldungeons-assets'
 preview_bucket_name = 'tldungeons-assets-preview'

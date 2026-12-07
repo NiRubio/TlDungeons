@@ -117,7 +117,7 @@ export interface BoardViewState {
 }
 
 export function createBoardId(kind: BoardIdKind): string {
-	return `${kind}:${crypto.randomUUID()}`
+	return `${kind}:${createRuntimeId()}`
 }
 
 export function createInitialBoardDocument(
@@ -463,3 +463,5 @@ function addUniqueId(ids: Set<string>, id: string, path: string) {
 function compareOrder(a: { order: number; id: string }, b: { order: number; id: string }) {
 	return a.order - b.order || a.id.localeCompare(b.id)
 }
+import { createRuntimeId } from './id'
+

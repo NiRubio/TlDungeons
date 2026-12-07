@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 import { DurableObject } from 'cloudflare:workers'
 import { AutoRouter, IRequest } from 'itty-router'
 import { validateSharedDocument } from '../shared/boardYjs'
+import { createRuntimeId } from '../shared/id'
 
 interface BoardSocketAttachment {
 	clientId: string
@@ -78,7 +79,7 @@ export class BoardYjsDurableObject extends DurableObject {
 			clientId:
 				typeof clientId === 'string' && clientId.length <= 128
 					? clientId
-					: crypto.randomUUID(),
+					: createRuntimeId(),
 			displayName:
 				typeof displayName === 'string' && displayName.trim().length <= 64
 					? displayName.trim() || 'Jugador'

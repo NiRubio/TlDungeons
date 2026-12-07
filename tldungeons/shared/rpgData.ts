@@ -15,7 +15,8 @@ export function createInitialRpgCampaign(): RpgCampaignRecord {
 
 export interface RpgEnemy {
 	id: string
-	canvasShapeId?: string
+	/** Stable application-level link to the board item. */
+	boardItemId?: string
 	canvasImageShapeId?: string
 	canvasGroupId?: string
 	canvasNameShapeId?: string
@@ -53,14 +54,13 @@ export interface RpgCondition {
 	id: string
 	name: string
 	color: string
-	canvasShapeId?: string
 }
 
 export interface RpgCharacter {
 	id: string
 	name: string
 	playerName: string
-	canvasShapeId: string
+	boardItemId: string
 	hp: number
 	maxHp: number
 	ac: number
@@ -85,7 +85,7 @@ export interface RpgMacro {
 	dc?: number
 	saveAbility?: RpgAbility
 	saveSuccess?: RpgSpellSaveSuccess
-	conditionOnFailure?: Omit<RpgCondition, 'id' | 'canvasShapeId'>
+	conditionOnFailure?: Omit<RpgCondition, 'id'>
 }
 
 export const RPG_MACRO_TYPES = [

@@ -36,7 +36,7 @@ export async function handleAssetUpload(request: IRequest, env: Env) {
 	}
 	if (!request.body) return error(400, 'Missing upload body')
 
-	if (await env.TLDRAW_BUCKET.head(objectName)) {
+	if (await env.TLDUNGEONS_BUCKET.head(objectName)) {
 		return error(409, 'Upload already exists')
 	}
 
@@ -63,7 +63,7 @@ export async function handleAssetUpload(request: IRequest, env: Env) {
 		})
 	).pipeThrough(new FixedLengthStream(declaredSize))
 	try {
-		await env.TLDRAW_BUCKET.put(objectName, limitedBody, {
+		await env.TLDUNGEONS_BUCKET.put(objectName, limitedBody, {
 			httpMetadata: request.headers,
 		})
 	} catch (cause) {
@@ -87,7 +87,7 @@ export async function handleAssetDownload(request: IRequest, env: Env, ctx: Exec
 	}
 
 	// if not, we try to fetch the asset from the bucket
-	const object = await env.TLDRAW_BUCKET.get(objectName, {
+	const object = await env.TLDUNGEONS_BUCKET.get(objectName, {
 		range: request.headers,
 		onlyIf: request.headers,
 	})

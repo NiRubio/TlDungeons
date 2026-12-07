@@ -1,4 +1,5 @@
 import { getUploadSizeLimit } from '../shared/uploadPolicy'
+import { createRuntimeId } from '../shared/id'
 
 export interface BoardBookmarkPreview {
 	url: string
@@ -21,7 +22,7 @@ export async function uploadBoardAsset(file: File): Promise<string> {
 		)
 	}
 
-	const uploadId = crypto.randomUUID()
+	const uploadId = createRuntimeId()
 	const response = await fetch(`/api/uploads/${uploadId}`, {
 		method: 'POST',
 		headers: { 'content-type': file.type },

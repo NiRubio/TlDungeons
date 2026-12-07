@@ -5,19 +5,14 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite --host --mode konva",
-		"tld": "vite --host --mode tld",
 		"typecheck": "tsc --noEmit",
 		"build": "npm run build:konva",
 		"build:konva": "tsc && vite build --mode konva",
-		"build:tld": "tsc && vite build --mode tld",
 		"lint": "eslint .",
 		"test": "vitest run",
 		"preview": "vite preview"
 	},
 	"dependencies": {
-		"@tldraw/sync": "^5.6.2",
-		"@tldraw/sync-core": "^5.6.2",
-		"@tldraw/tlschema": "^5.6.2",
 		"cloudflare-workers-unfurl": "^0.0.9",
 		"itty-router": "^5.0.18",
 		"konva": "^10.13.0",
@@ -25,7 +20,6 @@
 		"react-dom": "^19.2.1",
 		"react-konva": "^19.3.2",
 		"react-router-dom": "^6.28.2",
-		"tldraw": "^5.6.2",
 		"y-protocols": "^1.0.7",
 		"yjs": "^13.6.33"
 	},

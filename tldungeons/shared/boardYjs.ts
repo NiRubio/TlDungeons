@@ -153,7 +153,7 @@ function isRpgCondition(value: unknown): value is RpgCondition {
 		isString(value.id) &&
 		isString(value.name) &&
 		isString(value.color) &&
-		isOptionalString(value.canvasShapeId)
+		isString(value.boardItemId)
 	)
 }
 
@@ -180,7 +180,7 @@ function isRpgEnemy(value: unknown): value is RpgEnemy {
 		isFiniteNumber(value.hp) &&
 		isFiniteNumber(value.maxHp) &&
 		isFiniteNumber(value.ac) &&
-		isOptionalString(value.canvasShapeId) &&
+		isOptionalString(value.boardItemId) &&
 		isOptionalString(value.canvasImageShapeId) &&
 		isOptionalString(value.canvasGroupId) &&
 		isOptionalString(value.canvasNameShapeId) &&
@@ -208,7 +208,7 @@ function isRpgCharacter(value: unknown): value is RpgCharacter {
 		isString(value.id) &&
 		isString(value.name) &&
 		isString(value.playerName) &&
-		isString(value.canvasShapeId) &&
+		isString(value.boardItemId) &&
 		isFiniteNumber(value.hp) &&
 		isFiniteNumber(value.maxHp) &&
 		isFiniteNumber(value.ac) &&

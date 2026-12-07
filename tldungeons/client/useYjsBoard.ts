@@ -9,6 +9,7 @@ import {
 	writeRpgCampaign,
 } from '../shared/boardYjs'
 import { createInitialRpgCampaign, type RpgCampaignRecord } from '../shared/rpgData'
+import { createRuntimeId } from '../shared/id'
 
 export type BoardConnectionStatus = 'connecting' | 'connected' | 'reconnecting'
 
@@ -41,49 +42,6 @@ function decodeBytes(value: string): Uint8Array {
 	return Uint8Array.from(binary, (character) => character.charCodeAt(0))
 }
 
-function migrateLegacyEnemyOverlays(ydoc: Y.Doc): void {
-	const board = readBoardDocument(ydoc)
-	const campaign = readRpgCampaign(ydoc)
-	if (!campaign) return
-
-	const tokenIds = new Map<string, string>()
-	const enemies = campaign.enemies.map((enemy) => {
-		if (enemy.canvasShapeId) tokenIds.set(enemy.canvasShapeId, enemy.id)
-		const rest = { ...enemy }
-		for (const key of [
-			'canvasShapeId',
-			'canvasImageShapeId',
-			'canvasGroupId',
-			'canvasNameShapeId',
-			'canvasAcImageShapeId',
-			'canvasAcValueShapeId',
-			'canvasHpTextShapeId',
-			'canvasHpBarBackgroundShapeId',
-			'canvasHpBarFillShapeId',
-		] as const) delete rest[key]
-		return {
-			...rest,
-			effects: enemy.effects?.map((condition) => {
-				const cleanCondition = { ...condition }
-				delete cleanCondition.canvasShapeId
-				return cleanCondition
-			}),
-		}
-	})
-	const items = board.items
-		.filter((item) => item.zIndex !== Number.MAX_SAFE_INTEGER)
-		.map((item) => {
-			const enemyId = tokenIds.get(item.id)
-			return enemyId ? { ...item, rpgEntityId: enemyId } : item
-		})
-	const changed =
-		JSON.stringify(enemies) !== JSON.stringify(campaign.enemies) ||
-		JSON.stringify(items) !== JSON.stringify(board.items)
-	if (!changed) return
-	writeBoardDocument(ydoc, { ...board, items }, board)
-	writeRpgCampaign(ydoc, { ...campaign, enemies }, campaign)
-}
-
 /**
  * Synchronizes the Konva BoardDocument and RPG campaign for one room.
  *
@@ -104,7 +62,7 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 	const campaignRef = useRef(campaign)
 	const ydocRef = useRef<Y.Doc | null>(null)
 	const undoManagerRef = useRef<Y.UndoManager | null>(null)
-	const clientId = useRef(crypto.randomUUID())
+	const clientId = useRef(createRuntimeId())
 	const syncedRef = useRef(false)
 	useEffect(() => {
 		const ydoc = new Y.Doc()
@@ -182,7 +140,6 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 								writeRpgCampaign(ydoc, createInitialRpgCampaign(), null)
 							}
 						})
-						migrateLegacyEnemyOverlays(ydoc)
 						syncedRef.current = true
 						setSynced(true)
 					}
