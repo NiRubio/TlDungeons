@@ -9,9 +9,10 @@
 		"typecheck": "tsc --noEmit",
 		"build": "npm run build:konva",
 		"build:konva": "tsc && vite build --mode konva",
-		"desktop:run": "npm run build:konva && electron .",
-		"desktop:build": "npm run build:konva && electron-builder --win nsis",
-		"desktop:build:portable": "npm run build:konva && electron-builder --win portable",
+		"build:desktop": "tsc && vite build --mode desktop",
+		"desktop:run": "npm run build:desktop && electron .",
+		"desktop:build": "npm run build:desktop && electron-builder --win nsis",
+		"desktop:build:portable": "npm run build:desktop && electron-builder --win portable",
 		"lint": "eslint .",
 		"test": "vitest run",
 		"preview": "vite preview"
