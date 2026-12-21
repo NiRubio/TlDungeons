@@ -10,6 +10,7 @@ import {
 } from '../shared/boardYjs'
 import { createInitialRpgCampaign, type RpgCampaignRecord } from '../shared/rpgData'
 import { createRuntimeId } from '../shared/id'
+import { getBackendWebSocketUrl } from './backend'
 
 export type BoardConnectionStatus = 'connecting' | 'connected' | 'reconnecting'
 
@@ -183,13 +184,12 @@ export function useYjsBoard(roomId: string, displayName = 'Jugador') {
 		const connect = () => {
 			if (disposed) return
 			setStatus(hasConnected ? 'reconnecting' : 'connecting')
-			const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
 			const query = new URLSearchParams({
 				clientId: clientId.current,
 				name: displayName,
 			})
 			socket = new WebSocket(
-				`${protocol}//${window.location.host}/api/board/${encodeURIComponent(roomId)}?${query}`
+				getBackendWebSocketUrl(`/api/board/${encodeURIComponent(roomId)}`, query)
 			)
 			socket.onopen = () => {
 				hasConnected = true

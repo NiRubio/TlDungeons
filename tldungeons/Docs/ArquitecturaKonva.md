@@ -251,3 +251,22 @@ final de sincronización con varios clientes.
 
 Las menciones históricas del proceso de migración se conservan únicamente en
 la documentación de planificación y migración.
+## AplicaciÃ³n de escritorio para Windows
+
+El proyecto incluye un empaquetado Electron para generar un instalador `.exe`.
+El ejecutable contiene el frontend compilado, pero las salas, WebSocket y
+subidas siguen dependiendo del Worker desplegado. La URL del backend se puede
+cambiar desde el botÃ³n **Servidor** dentro de la aplicaciÃ³n.
+
+Comandos:
+
+```powershell
+npm run desktop:run
+npm run desktop:build
+npm run desktop:build:portable
+```
+
+El valor inicial para el ejecutable es `http://localhost:8787`. Antes de
+distribuirlo, despliega el Worker y configura desde **Servidor** su URL HTTPS.
+La aplicaciÃ³n de escritorio actual muestra las nuevas releases, pero todavÃ­a
+requiere instalar manualmente el nuevo `.exe`.

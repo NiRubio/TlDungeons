@@ -37,5 +37,27 @@ const router = AutoRouter<IRequest, [env: Env, ctx: ExecutionContext]>({
 	})
 
 export default {
-	fetch: router.fetch,
+	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+		if (request.method === 'OPTIONS') {
+			return new Response(null, {
+				status: 204,
+				headers: {
+					'access-control-allow-origin': '*',
+					'access-control-allow-methods': 'GET, POST, OPTIONS',
+					'access-control-allow-headers': 'content-type',
+				},
+			})
+		}
+		const response = await router.fetch(request, env, ctx)
+		if (response.status === 101) return response
+		const headers = new Headers(response.headers)
+		headers.set('access-control-allow-origin', '*')
+		headers.set('access-control-allow-methods', 'GET, POST, OPTIONS')
+		headers.set('access-control-allow-headers', 'content-type')
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers,
+		})
+	},
 }

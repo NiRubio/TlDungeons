@@ -6,6 +6,7 @@ import { KonvaRpgPanel } from '../KonvaRpgPanel'
 import { useYjsBoard } from '../useYjsBoard'
 import type { BoardItem } from '../../shared/boardData'
 import { VersionUpdateNotice } from '../VersionUpdateNotice'
+import { BackendSettings } from '../BackendSettings'
 
 /** Entry point for the migrated Konva room at `/board/:roomId`. */
 export function KonvaRoom() {
@@ -35,6 +36,7 @@ export function BoardRoom({ roomId }: { roomId: string }) {
 		<div className="RoomWrapper KonvaRoom">
 			<VersionUpdateNotice />
 			<header className="RoomWrapper-header">
+				<BackendSettings />
 				<span aria-label={`Estado de conexión: ${status}`}>
 					{status === 'connected' ? '● Conectado' : '◌ Reconectando'}
 				</span>

@@ -2,12 +2,16 @@
 	"name": "tldungeons",
 	"private": true,
 	"version": "0.6.0",
+	"main": "electron/main.cjs",
 	"type": "module",
 	"scripts": {
 		"dev": "vite --host --mode konva",
 		"typecheck": "tsc --noEmit",
 		"build": "npm run build:konva",
 		"build:konva": "tsc && vite build --mode konva",
+		"desktop:run": "npm run build:konva && electron .",
+		"desktop:build": "npm run build:konva && electron-builder --win nsis",
+		"desktop:build:portable": "npm run build:konva && electron-builder --win portable",
 		"lint": "eslint .",
 		"test": "vitest run",
 		"preview": "vite preview"
@@ -31,6 +35,10 @@
 		"@types/react-dom": "^19.2.3",
 		"@vitejs/plugin-react": "^6.0.1",
 		"concurrently": "^9.1.2",
+		"electron": "^40.0.0",
+		"electron-builder": "^26.0.12",
+		"electron": "^45.8.2",
+		"electron-builder": "^26.18.0",
 		"eslint": "^10.16.0",
 		"eslint-plugin-react-hooks": "^7.1.1",
 		"eslint-plugin-react-refresh": "^0.5.8",
@@ -40,5 +48,21 @@
 		"vite": "^8.0.16",
 		"vitest": "^5.1.2",
 		"wrangler": "^4.75.0"
+	},
+	"build": {
+		"appId": "com.tldungeons.desktop",
+		"productName": "TLDungeons",
+		"directories": { "output": "release" },
+		"files": ["dist/client/**/*", "electron/**/*", "package.json"],
+		"asar": true,
+		"win": {
+			"target": [{ "target": "nsis", "arch": ["x64"] }]
+		},
+		"nsis": {
+			"oneClick": false,
+			"allowToChangeInstallationDirectory": true,
+			"createDesktopShortcut": true,
+			"createStartMenuShortcut": true
+		}
 	}
 }

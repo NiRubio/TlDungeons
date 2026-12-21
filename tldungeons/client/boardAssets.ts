@@ -1,5 +1,6 @@
 import { getUploadSizeLimit } from '../shared/uploadPolicy'
 import { createRuntimeId } from '../shared/id'
+import { getBackendUrl } from './backend'
 
 export interface BoardBookmarkPreview {
 	url: string
@@ -23,7 +24,7 @@ export async function uploadBoardAsset(file: File): Promise<string> {
 	}
 
 	const uploadId = createRuntimeId()
-	const response = await fetch(`/api/uploads/${uploadId}`, {
+	const response = await fetch(getBackendUrl(`/api/uploads/${uploadId}`), {
 		method: 'POST',
 		headers: { 'content-type': file.type },
 		body: file,
@@ -31,7 +32,7 @@ export async function uploadBoardAsset(file: File): Promise<string> {
 	if (!response.ok) {
 		throw new Error(`No se pudo subir el archivo (${response.status}).`)
 	}
-	return `/api/uploads/${uploadId}`
+	return getBackendUrl(`/api/uploads/${uploadId}`)
 }
 
 export async function getBoardBookmarkPreview(url: string): Promise<BoardBookmarkPreview> {
@@ -40,7 +41,7 @@ export async function getBoardBookmarkPreview(url: string): Promise<BoardBookmar
 		throw new Error('Solo se admiten enlaces HTTP o HTTPS.')
 	}
 
-	const response = await fetch(`/api/unfurl?url=${encodeURIComponent(parsedUrl.href)}`)
+	const response = await fetch(getBackendUrl(`/api/unfurl?url=${encodeURIComponent(parsedUrl.href)}`))
 	if (!response.ok) {
 		throw new Error(`No se pudo obtener la vista previa del enlace (${response.status}).`)
 	}
