@@ -147,6 +147,43 @@ Resultado de la última validación: 49 tests correctos, sin errores de
 TypeScript ni ESLint y build Konva correcto. El build mantiene únicamente un
 aviso de tamaño del chunk principal de la pizarra.
 
+## Versionado y comprobación de actualizaciones
+
+La versión actual de la aplicación es `0.6`, definida en
+[client/appVersion.ts](../client/appVersion.ts) y reflejada en
+`package.json`. Al abrir una sala, [client/VersionUpdateNotice.tsx](../client/VersionUpdateNotice.tsx)
+consulta la release pública más reciente de GitHub mediante:
+
+```text
+https://api.github.com/repos/NiRubio/TlDungeons/releases/latest
+```
+
+Si la release tiene una etiqueta superior a la versión instalada, aparece un
+aviso con un enlace a la página de la release. La comprobación no utiliza
+tokens ni bloquea el arranque si GitHub no responde o todavía no existe una
+release publicada.
+
+### Qué configurar en GitHub
+
+Para publicar la versión inicial:
+
+1. Entra en el repositorio `NiRubio/TlDungeons`.
+2. Abre **Releases** y pulsa **Draft a new release**.
+3. Crea una etiqueta `v0.6.0` si quieres publicar esta versión inicial.
+4. Escribe las notas y publica la release.
+
+Para la siguiente versión:
+
+1. Cambia `APP_VERSION` en [client/appVersion.ts](../client/appVersion.ts), por
+   ejemplo a `0.7`.
+2. Actualiza también la versión de `package.json` a `0.7.0`.
+3. Ejecuta las validaciones y el build.
+4. Publica una release de GitHub con la etiqueta `v0.7.0`.
+
+La aplicación instalada como `0.6` detectará automáticamente `v0.7.0` o una
+versión superior. No hace falta configurar secretos, acciones ni tokens para
+esta comprobación mientras el repositorio y sus releases sean públicos.
+
 ## Configurar un dominio más adelante
 
 El proyecto puede seguir funcionando en localhost mientras se termina el
