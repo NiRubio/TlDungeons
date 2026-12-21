@@ -34,8 +34,9 @@ function localSpaFallback(): Plugin {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
 	return {
+		base: mode === 'desktop' ? './' : '/',
 		plugins: [localSpaFallback(), cloudflare(), react()],
 	}
 })
