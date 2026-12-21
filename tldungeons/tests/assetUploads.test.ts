@@ -59,7 +59,7 @@ describe('asset uploads', () => {
 
 		const result = await handleAssetUpload(
 			createRequest('abc') as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(result).toEqual({ ok: true })
@@ -77,7 +77,7 @@ describe('asset uploads', () => {
 
 		const result = await handleAssetUpload(
 			createRequest('abc') as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(result).toEqual({ ok: true })
@@ -91,7 +91,7 @@ describe('asset uploads', () => {
 
 		const response = await handleAssetUpload(
 			request as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(response).toHaveProperty('status', 413)
@@ -104,7 +104,7 @@ describe('asset uploads', () => {
 
 		const response = await handleAssetUpload(
 			request as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(response).toHaveProperty('status', 411)
@@ -118,7 +118,7 @@ describe('asset uploads', () => {
 
 		const response = await handleAssetUpload(
 			request as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(response).toHaveProperty('status', 400)
@@ -131,7 +131,7 @@ describe('asset uploads', () => {
 
 		const response = await handleAssetUpload(
 			request as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(response).toHaveProperty('status', 413)
@@ -143,7 +143,7 @@ describe('asset uploads', () => {
 
 		const response = await handleAssetUpload(
 			createRequest('x', 'text/plain') as never,
-			{ TLDRAW_BUCKET: bucket } as never
+			{ TLDUNGEONS_BUCKET: bucket } as never
 		)
 
 		expect(response).toHaveProperty('status', 400)

@@ -1,15 +1,16 @@
 
-name = "multiplayer-template"
+name = "tldungeons"
 main = "worker/worker.ts"
 compatibility_date = "2025-05-08"
 compatibility_flags = ["nodejs_compat"]
 upload_source_maps = true
 preview_urls = true
 
-# Inherited template deployment: replace its public route and buckets before using it.
-[[routes]]
-pattern = "multiplayer.templates.tldraw.dev"
-custom_domain = true
+# El dominio personalizado queda pendiente hasta que esté disponible.
+# El dominio personalizado queda pendiente. Cuando esté disponible, añadir:
+# [[routes]]
+# pattern = "rpg.example.com"
+# custom_domain = true
 
 [observability]
 enabled = true
@@ -18,19 +19,19 @@ enabled = true
 not_found_handling = "single-page-application"
 directory = "./dist/client"
 
-# Set up the durable object used for each tldraw room
 [durable_objects]
-bindings = [{ name = "TLDRAW_DURABLE_OBJECT", class_name = "TldrawDurableObject" }]
+bindings = [
+	{ name = "BOARD_YJS_DURABLE_OBJECT", class_name = "BoardYjsDurableObject" },
+]
 
 # Durable objects require migrations to create/modify/delete them
 # Using new_sqlite_classes for SQLite-backed storage
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["TldrawDurableObject"]
+new_sqlite_classes = ["BoardYjsDurableObject"]
 
-# Template R2 buckets; configure private project buckets before deployment.
-# Room data is stored in Durable Object SQLite storage.
+# Assets privados del proyecto y datos de sala en Durable Objects.
 [[r2_buckets]]
-binding = 'TLDRAW_BUCKET'
-bucket_name = 'multiplayer-template'
-preview_bucket_name = 'multiplayer-template-preview'
+binding = 'TLDUNGEONS_BUCKET'
+bucket_name = 'tldungeons-assets'
+preview_bucket_name = 'tldungeons-assets-preview'

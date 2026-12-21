@@ -1,7 +1,61 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700&display=swap');
-@import url('tldraw/tldraw.css');
 @import './styles/room.css';
 @import './styles/rpg-panel.css';
 @import './styles/rpg-targets.css';
 @import './styles/rpg-characters-enemies.css';
 @import './styles/rpg-overlays.css';
+
+.VersionUpdateNotice {
+	position: fixed;
+	top: 0.75rem;
+	left: 50%;
+	z-index: 20;
+	display: flex;
+	gap: 0.75rem;
+	align-items: center;
+	max-width: min(90vw, 42rem);
+	padding: 0.65rem 0.9rem;
+	border: 1px solid #f59e0b;
+	border-radius: 0.6rem;
+	background: #fffbeb;
+	box-shadow: 0 0.5rem 1.5rem rgb(15 23 42 / 18%);
+	color: #78350f;
+	font-size: 0.875rem;
+	transform: translateX(-50%);
+}
+
+.VersionUpdateNotice a {
+	color: #92400e;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.BackendSettings {
+	position: absolute;
+	top: 2.75rem;
+	left: 0.75rem;
+	z-index: 30;
+	display: grid;
+	gap: 0.5rem;
+	width: min(28rem, calc(100vw - 1.5rem));
+	padding: 0.75rem;
+	border: 1px solid #cbd5e1;
+	border-radius: 0.5rem;
+	background: white;
+	box-shadow: 0 0.5rem 1.5rem rgb(15 23 42 / 18%);
+	color: #172033;
+}
+
+.BackendSettings label {
+	display: grid;
+	gap: 0.25rem;
+	font-size: 0.8rem;
+	font-weight: 700;
+}
+
+.BackendSettings input {
+	min-width: 0;
+	padding: 0.4rem;
+	border: 1px solid #94a3b8;
+	border-radius: 0.25rem;
+}

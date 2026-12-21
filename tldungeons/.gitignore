@@ -3,3 +3,6 @@ node_modules
 .yarn/
 .wrangler/
 dist/
+release/
+release-dir/
+release-installer/
